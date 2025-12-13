@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
-from typing import Callable, Iterable, List, Optional
+from typing import Any, Callable, Iterable, List, Optional
 
 from .elements import Interaction
 
@@ -68,4 +69,126 @@ class LLMPolicy:
                     order.append(val)
             except ValueError:
                 continue
+        return order
+
+
+@dataclass
+class CategoryLLMPolicy:
+    """
+    LLM 驱动的分类采样策略：
+    - 先让模型按语义类别分组，再对每类限量采样，提升探索多样性。
+    - 通过 OpenAI Chat Completions 调用，可注入 mock client 方便单测。
+    """
+
+    model: str = "gpt-4o-mini"
+    per_page: int = 6
+    max_per_category: int = 2
+    temperature: float = 0.2
+    openai_client: Optional[Callable[..., Any]] = None  # 可注入自定义 client
+
+    def rank(self, page_summary: str, interactions: List[Interaction]) -> List[Interaction]:
+        if not interactions:
+            return []
+
+        prompt = self._build_prompt(page_summary, interactions)
+        try:
+            raw = self._call_model(prompt)
+            order = self._parse_indexes(raw, len(interactions))
+        except Exception:  # pragma: no cover - 网络/依赖等异常时回退
+            return interactions[: self.per_page]
+
+        ranked = []
+        seen = set()
+        for idx in order:
+            if idx in seen:
+                continue
+            if 0 <= idx < len(interactions):
+                ranked.append(interactions[idx])
+                seen.add(idx)
+            if len(ranked) >= self.per_page:
+                break
+
+        return ranked or interactions[: self.per_page]
+
+    def _call_model(self, prompt: str) -> str:
+        """
+        调用 OpenAI Chat Completions，返回 content 文本。
+        """
+        client = self.openai_client
+        if client is None:
+            try:
+                from openai import OpenAI
+            except ImportError as exc:  # pragma: no cover - 缺依赖时提示
+                raise RuntimeError("openai package is required for CategoryLLMPolicy") from exc
+            client = OpenAI()
+
+        resp = client.chat.completions.create(
+            model=self.model,
+            temperature=self.temperature,
+            response_format={"type": "json_object"},
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "你是一个网页探索代理的规划器，需要在保持多样性的前提下挑选有限的可交互元素。\n"
+                        f"每个类别最多返回 {self.max_per_category} 个索引，总量不超过 {self.per_page}。"
+                    ),
+                },
+                {"role": "user", "content": prompt},
+            ],
+        )
+        return resp.choices[0].message.content or ""
+
+    def _build_prompt(self, page_summary: str, interactions: List[Interaction]) -> str:
+        """
+        让 LLM 输出 JSON：
+        {
+          "selection": [
+            {"category": "导航/入口", "indexes": [0, 2]},
+            {"category": "商品详情", "indexes": [3]}
+          ]
+        }
+        约束：
+        - 每类最多 max_per_category 个索引，总量不超过 per_page。
+        - 优先选择能带来新页面/新功能的入口，避免重复“加入愿望单/加入购物车”等无导航动作。
+        - 同质描述（大量商品）尽量只保留少数代表。
+        """
+        lines = []
+        lines.append(f"当前页摘要: {page_summary or 'N/A'}")
+        lines.append("候选交互列表 (index, type, text, selector, target_url):")
+        for idx, inter in enumerate(interactions):
+            lines.append(
+                f"[{idx}] type={inter.action_type} text='{inter.description}' selector='{inter.selector}' target_url='{inter.target_url}'"
+            )
+        lines.append(
+            "请输出 JSON，字段 selection=[{category: 字符串, indexes: [int, ...]}]；"
+            f"每个 category 的 indexes 数量 <= {self.max_per_category}，总返回数 <= {self.per_page}。"
+        )
+        lines.append("优先保留：分类/导航入口、搜索/过滤、登录/账户、跳转到新页面的链接。")
+        lines.append("降低优先级：重复的商品详情、无跳转的 CTA（如 Add to Wish List）。")
+        lines.append("必须是有效 JSON，不要额外解释。")
+        return "\n".join(lines)
+
+    def _parse_indexes(self, raw: str, n: int) -> List[int]:
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            return []
+
+        selection = data.get("selection", [])
+        order: List[int] = []
+        seen = set()
+        category_counts = {}
+        for item in selection:
+            if not isinstance(item, dict):
+                continue
+            category = item.get("category", "_")
+            idxs = item.get("indexes", [])
+            for idx in idxs:
+                if category_counts.get(category, 0) >= self.max_per_category:
+                    break
+                if isinstance(idx, int) and 0 <= idx < n and idx not in seen:
+                    order.append(idx)
+                    seen.add(idx)
+                    category_counts[category] = category_counts.get(category, 0) + 1
         return order
