@@ -1,0 +1,40 @@
+[project]
+name = "outward-tree-explorer"
+version = "0.1.0"
+description = "Outward tree search and replay graph builder starting from a base URL."
+requires-python = ">=3.10"
+dependencies = [
+    "beautifulsoup4>=4.12",
+    "browsergym",
+    "httpx[socks]>=0.27",
+    "playwright>=1.44.0",
+    "tqdm>=4.66",
+]
+
+[project.scripts]
+outward-search = "outward_tree_explorer.scripts.run_outward_search:main"
+
+[project.optional-dependencies]
+# Use this extra to enable BrowserGym-powered crawling.
+browsergym = [
+    "browsergym-core>=0.9.0",
+    "browsergym-webarena",
+    "gymnasium>=0.29",
+    "playwright>=1.44",
+]
+
+[build-system]
+requires = ["hatchling>=1.22"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/outward_tree_explorer"]
+
+[tool.uv]
+package = true
+
+[tool.uv.workspace]
+members = ["."]
+
+[tool.uv.sources]
+browsergym = { path = "../BrowserGym/browsergym", editable = true }

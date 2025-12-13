@@ -1,0 +1,17 @@
+{
+  "root_url": "http://52.15.66.76:7780/admin",
+  "nodes": [
+    {
+      "node_id": 0,
+      "url": "http://52.15.66.76:7780/admin",
+      "dom_hash": "cbe5cfdf7c2118a9c3d78ef1d684f3afa089201352886449a06a6511cfef74a7",
+      "depth": 0,
+      "parent_id": null,
+      "action_from_parent": null,
+      "storage_state": null,
+      "trace": [],
+      "metadata": {}
+    }
+  ],
+  "edges": []
+}

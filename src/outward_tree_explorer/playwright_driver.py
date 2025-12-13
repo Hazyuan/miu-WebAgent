@@ -1,0 +1,81 @@
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from typing import Any, Optional
+
+from playwright.sync_api import sync_playwright
+
+from .browsergym_runner import Observation
+
+logger = logging.getLogger(__name__)
+
+
+class PlaywrightDriver:
+    """
+    Minimal Playwright-based driver (no BrowserGym wrapper).
+    """
+
+    def __init__(
+        self,
+        headless: bool = True,
+        storage_state: Optional[str] = None,
+        timeout_ms: int = 30000,
+    ):
+        self.headless = headless
+        self.storage_state = storage_state
+        self.timeout_ms = timeout_ms
+        self._pw = None
+        self._browser = None
+        self._context = None
+        self._page = None
+
+    def _ensure_started(self):
+        if self._pw is None:
+            self._pw = sync_playwright().start()
+            self._browser = self._pw.chromium.launch(headless=self.headless)
+            ctx_kwargs = {"storage_state": self.storage_state} if self.storage_state else {}
+            self._context = self._browser.new_context(**ctx_kwargs)
+            self._context.set_default_timeout(self.timeout_ms)
+            self._page = self._context.new_page()
+
+    def reset(self, start_url: str) -> Observation:
+        self._ensure_started()
+        self._page.goto(start_url, wait_until="load")
+        return Observation(url=self._page.url, html=self._page.content(), storage_state=None)
+
+    def restore(self, url: str, storage_state: Optional[Any] = None) -> Observation:
+        self._ensure_started()
+        self._page.goto(url, wait_until="load")
+        return Observation(url=self._page.url, html=self._page.content(), storage_state=None)
+
+    def act(self, interaction, text_value: Optional[str] = None) -> Observation:
+        self._ensure_started()
+        try:
+            # Prefer explicit navigation when a target_url is known to avoid JS handlers that redirect back.
+            if interaction.target_url:
+                logger.info("Navigating directly to %s", interaction.target_url)
+                self._page.goto(interaction.target_url, wait_until="load", timeout=self.timeout_ms)
+            elif interaction.action_type == "click":
+                logger.info("Clicking %s", interaction.selector)
+                self._page.click(interaction.selector, timeout=self.timeout_ms)
+            elif interaction.action_type == "type":
+                logger.info("Typing into %s", interaction.selector)
+                self._page.fill(interaction.selector, text_value or interaction.text_hint or "", timeout=self.timeout_ms)
+            else:
+                logger.warning("Unknown action_type %s, skipping", interaction.action_type)
+        except Exception as exc:
+            logger.warning("Playwright action failed (%s): %s", interaction.description, exc)
+        return Observation(url=self._page.url, html=self._page.content(), storage_state=None)
+
+    def close(self):
+        try:
+            if self._browser:
+                self._browser.close()
+        finally:
+            if self._pw:
+                self._pw.stop()
+            self._browser = None
+            self._context = None
+            self._page = None
+            self._pw = None

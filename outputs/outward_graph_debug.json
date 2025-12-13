@@ -1,0 +1,2382 @@
+{
+  "root_url": "http://52.15.66.76:7780/admin",
+  "nodes": [
+    {
+      "node_id": 0,
+      "url": "http://52.15.66.76:7780/admin/admin/dashboard",
+      "dom_hash": "43e1c7a9c7181d6c10d8468ccdcb48792f1a87c40f01a76edc3a2b4c7a2ac817",
+      "depth": 0,
+      "parent_id": null,
+      "action_from_parent": null,
+      "storage_state": null,
+      "trace": [],
+      "metadata": {}
+    },
+    {
+      "node_id": 1,
+      "url": "http://52.15.66.76:7780/admin/admin/system_account/index",
+      "dom_hash": "26c68360c596b7a34229b8e12960895e6f04e4e10c585b3f203b2599ebe33417",
+      "depth": 1,
+      "parent_id": 0,
+      "action_from_parent": "Account Setting ( admin )",
+      "storage_state": null,
+      "trace": [
+        "Account Setting ( admin )"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "http://52.15.66.76:7780/admin/admin/system_account/index/"
+      }
+    },
+    {
+      "node_id": 2,
+      "url": "http://52.15.66.76:7780/admin/loginascustomer_log/log/index",
+      "dom_hash": "5e9b56a5db2e884921f81d3f8f2b098e23e38542e30b99609e8a5ba93399f17c",
+      "depth": 1,
+      "parent_id": 0,
+      "action_from_parent": "Login as Customer Log",
+      "storage_state": null,
+      "trace": [
+        "Login as Customer Log"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "http://52.15.66.76:7780/admin/loginascustomer_log/log/index/"
+      }
+    },
+    {
+      "node_id": 3,
+      "url": "http://52.15.66.76:7780/admin/tax/rate",
+      "dom_hash": "cd6685344843950b13fd064f8d2517a748d01cca6d081d331cf369f14382475e",
+      "depth": 1,
+      "parent_id": 0,
+      "action_from_parent": "Tax Zones and Rates",
+      "storage_state": null,
+      "trace": [
+        "Tax Zones and Rates"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "http://52.15.66.76:7780/admin/tax/rate/"
+      }
+    },
+    {
+      "node_id": 4,
+      "url": "http://52.15.66.76:7780/admin/marketplace/index",
+      "dom_hash": "7e94c2fde2703e04df4c06ab59f85202f64f65388d4c9b387cc264f78d676572",
+      "depth": 1,
+      "parent_id": 0,
+      "action_from_parent": "Find Partners & Extensions",
+      "storage_state": null,
+      "trace": [
+        "Find Partners & Extensions"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "http://52.15.66.76:7780/admin/marketplace/index/"
+      }
+    },
+    {
+      "node_id": 5,
+      "url": "http://52.15.66.76:7780/admin/marketplace/index",
+      "dom_hash": "2adfa9ef34eec28e47f2f664bc24a1a1111e7072394deac6813e8ef8811cd006",
+      "depth": 1,
+      "parent_id": 0,
+      "action_from_parent": "All Store Views",
+      "storage_state": null,
+      "trace": [
+        "All Store Views"
+      ],
+      "metadata": {
+        "selector": "button[id='store-change-button']",
+        "action_type": "click",
+        "target_url": null
+      }
+    },
+    {
+      "node_id": 6,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/reports-menu",
+      "dom_hash": "cf8b3801dbe2f1b4f53a4b29702c428d6cf5ee797c3b04e879b6797c98ccdd09",
+      "depth": 1,
+      "parent_id": 0,
+      "action_from_parent": "Go to Advanced Reporting",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting"
+      ],
+      "metadata": {
+        "selector": "a.action.action-advanced-reports",
+        "action_type": "click",
+        "target_url": "http://52.15.66.76:7780/admin/analytics/reports/show/"
+      }
+    },
+    {
+      "node_id": 7,
+      "url": "http://52.15.66.76:7780/admin/braintree/virtual",
+      "dom_hash": "1e68ab7844613e3fbac1eaa4dd2cdd6ff2459171588973f6bedca41cdb34207e",
+      "depth": 1,
+      "parent_id": 0,
+      "action_from_parent": "Braintree Virtual Terminal",
+      "storage_state": null,
+      "trace": [
+        "Braintree Virtual Terminal"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "http://52.15.66.76:7780/admin/braintree/virtual/"
+      }
+    },
+    {
+      "node_id": 8,
+      "url": "http://52.15.66.76:7780/admin/catalog_rule/promo_catalog",
+      "dom_hash": "b295885d3b5c9ba5a61ad962ac9e9fdb5e94f1ee59f27777175486e4a1646540",
+      "depth": 1,
+      "parent_id": 0,
+      "action_from_parent": "Catalog Price Rule",
+      "storage_state": null,
+      "trace": [
+        "Catalog Price Rule"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "http://52.15.66.76:7780/admin/catalog_rule/promo_catalog/"
+      }
+    },
+    {
+      "node_id": 9,
+      "url": "http://52.15.66.76:7780/admin/sales_rule/promo_quote",
+      "dom_hash": "7d24dc8d4828824e07d6110fad1062f13982aeaaf9d38784035ba8a2cb59a756",
+      "depth": 1,
+      "parent_id": 0,
+      "action_from_parent": "Cart Price Rules",
+      "storage_state": null,
+      "trace": [
+        "Cart Price Rules"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "http://52.15.66.76:7780/admin/sales_rule/promo_quote/"
+      }
+    },
+    {
+      "node_id": 10,
+      "url": "http://52.15.66.76:7780/admin/reports/report_shopcart/product",
+      "dom_hash": "cf808fe7490b4806b8c229155a3cf94291e9f5e199a76d49e5bd8fb2ab49c44d",
+      "depth": 1,
+      "parent_id": 0,
+      "action_from_parent": "Products in Cart",
+      "storage_state": null,
+      "trace": [
+        "Products in Cart"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "http://52.15.66.76:7780/admin/reports/report_shopcart/product/"
+      }
+    },
+    {
+      "node_id": 11,
+      "url": "http://52.15.66.76:7780/admin/admin/system_account/index",
+      "dom_hash": "5c3975f13d14e47c3e71d1dfc153152ede3ed905fc0298e3c77cbe4471fc5c29",
+      "depth": 2,
+      "parent_id": 1,
+      "action_from_parent": "Account Setting ( admin )",
+      "storage_state": null,
+      "trace": [
+        "Account Setting ( admin )",
+        "Account Setting ( admin )"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "http://52.15.66.76:7780/admin/admin/system_account/index/"
+      }
+    },
+    {
+      "node_id": 12,
+      "url": "http://52.15.66.76:7780/admin/marketplace/index",
+      "dom_hash": "45320fa6a30600837647e3fdbd344ce05258a46f686d9a385f2c137805aff388",
+      "depth": 2,
+      "parent_id": 1,
+      "action_from_parent": "Find Partners & Extensions",
+      "storage_state": null,
+      "trace": [
+        "Account Setting ( admin )",
+        "Find Partners & Extensions"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "http://52.15.66.76:7780/admin/marketplace/index/"
+      }
+    },
+    {
+      "node_id": 13,
+      "url": "http://52.15.66.76:7780/admin/sales_rule/promo_quote",
+      "dom_hash": "f48be5e4d05d202f489825b88dcf0b18ebf494b68ade0ffcf7959bb8824e1b24",
+      "depth": 2,
+      "parent_id": 1,
+      "action_from_parent": "Cart Price Rules",
+      "storage_state": null,
+      "trace": [
+        "Account Setting ( admin )",
+        "Cart Price Rules"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "http://52.15.66.76:7780/admin/sales_rule/promo_quote/"
+      }
+    },
+    {
+      "node_id": 14,
+      "url": "http://52.15.66.76:7780/admin/newsletter/problem",
+      "dom_hash": "75f6e3d4eb77311efeb463a0a6788f0a956eb7e4c03d2ac1d7ecd9e78058b919",
+      "depth": 2,
+      "parent_id": 1,
+      "action_from_parent": "Newsletter Problem Reports",
+      "storage_state": null,
+      "trace": [
+        "Account Setting ( admin )",
+        "Newsletter Problem Reports"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "http://52.15.66.76:7780/admin/newsletter/problem/"
+      }
+    },
+    {
+      "node_id": 15,
+      "url": "http://52.15.66.76:7780/admin/checkout/agreement",
+      "dom_hash": "a46ee9c351fb2266acd5c36c0a0f31feaa2d4761e91c9bb42b667f76143f6310",
+      "depth": 2,
+      "parent_id": 1,
+      "action_from_parent": "Terms and Conditions",
+      "storage_state": null,
+      "trace": [
+        "Account Setting ( admin )",
+        "Terms and Conditions"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "http://52.15.66.76:7780/admin/checkout/agreement/"
+      }
+    },
+    {
+      "node_id": 16,
+      "url": "http://52.15.66.76:7780/admin/admin/system_account/index",
+      "dom_hash": "446a61bed9b0b9d0e98f2f36c0db6fc8c68543e8b93ebeb640e15dfc9dfded9e",
+      "depth": 2,
+      "parent_id": 3,
+      "action_from_parent": "Add New Tax Rate",
+      "storage_state": null,
+      "trace": [
+        "Tax Zones and Rates",
+        "Add New Tax Rate"
+      ],
+      "metadata": {
+        "selector": "button[id='add']",
+        "action_type": "click",
+        "target_url": null
+      }
+    },
+    {
+      "node_id": 17,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/private-sales-reports",
+      "dom_hash": "5a4d6c5f9035d3d7a53c9a9667bf5034284d9e96c2e6582c5609e9dce3b3b017",
+      "depth": 2,
+      "parent_id": 6,
+      "action_from_parent": "private sales and events",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "private sales and events"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/private-sales-reports"
+      }
+    },
+    {
+      "node_id": 18,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-operations/tools/site-wide-analysis-tool/access",
+      "dom_hash": "cffa5a3626c8ffea83e76f94f715f243826a5baa3dcbc6fcc989654988eefc90",
+      "depth": 2,
+      "parent_id": 6,
+      "action_from_parent": "Site-Wide Analysis Tool",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Site-Wide Analysis Tool"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-operations/tools/site-wide-analysis-tool/access"
+      }
+    },
+    {
+      "node_id": 19,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/guide-overview",
+      "dom_hash": "1911d01348220705431d8a9782cc1a5463f071a8c3cb8982a5b6be43c2dfdd45",
+      "depth": 2,
+      "parent_id": 6,
+      "action_from_parent": "Getting Started",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Getting Started"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(3)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/guide-overview"
+      }
+    },
+    {
+      "node_id": 20,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce/user-guides/product-solutions",
+      "dom_hash": "2cf54b79f9c9a5b338c73362eb956f77077a57810f5acb433e43e322b442550a",
+      "depth": 2,
+      "parent_id": 6,
+      "action_from_parent": "PaaS only",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "PaaS only"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce/user-guides/product-solutions?lang=en"
+      }
+    },
+    {
+      "node_id": 21,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/reports-menu",
+      "dom_hash": "80bcdb07d659f6bb1578399aaa369d6a318edfaade6053b623cee5d136bdaefe",
+      "depth": 2,
+      "parent_id": 6,
+      "action_from_parent": "Admin Workspace",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Admin Workspace"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/reports-menu"
+      }
+    },
+    {
+      "node_id": 22,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/marketing-reports",
+      "dom_hash": "c5ca0a0cbfcfe7dae1fcb5a132363c1e9b2455b61e7906f07da1e93974681cad",
+      "depth": 2,
+      "parent_id": 6,
+      "action_from_parent": "marketing reports",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "marketing reports"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/marketing-reports"
+      }
+    },
+    {
+      "node_id": 23,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/review-reports",
+      "dom_hash": "85a91f004853680cc2b6e34d99274cdc991bb664fcac0304d6118376e285e9e2",
+      "depth": 2,
+      "parent_id": 6,
+      "action_from_parent": "review reports",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "review reports"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/review-reports"
+      }
+    },
+    {
+      "node_id": 24,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/sales-reports",
+      "dom_hash": "1fc4ea44be524e006f0d4ac9351a8fe4132fc5018d14ccb97ad4d360b43d85e7",
+      "depth": 2,
+      "parent_id": 6,
+      "action_from_parent": "sales reports",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "sales reports"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/sales-reports"
+      }
+    },
+    {
+      "node_id": 25,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/customer-reports",
+      "dom_hash": "4206f484ca50b8999729651f918ae07862ed76592feb69677087b4a3b9b3b125",
+      "depth": 2,
+      "parent_id": 6,
+      "action_from_parent": "customer reports",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "customer reports"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/customer-reports"
+      }
+    },
+    {
+      "node_id": 26,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/product-reports",
+      "dom_hash": "7595de70d84d277435fcb9a2d89508283cb6739addfb9010fb3adf052f015cf8",
+      "depth": 2,
+      "parent_id": 6,
+      "action_from_parent": "product reports",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "product reports"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/product-reports"
+      }
+    },
+    {
+      "node_id": 27,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/marketing/promotions/events/events-private-sales",
+      "dom_hash": "1b393936f32adf760d21cbbb70389abb3f4209fbcdd3a89056b8129238902146",
+      "depth": 3,
+      "parent_id": 17,
+      "action_from_parent": "events and private sales",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "private sales and events",
+        "events and private sales"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/marketing/promotions/events/events-private-sales"
+      }
+    },
+    {
+      "node_id": 28,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/guide-overview",
+      "dom_hash": "d099a98d286e53db7dc319f4de1e0fdc0abfeff1b65034282476787234146e8e",
+      "depth": 3,
+      "parent_id": 17,
+      "action_from_parent": "Getting Started",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "private sales and events",
+        "Getting Started"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(3)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/guide-overview"
+      }
+    },
+    {
+      "node_id": 29,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/user-guides/home",
+      "dom_hash": "343f185939f93f20cb55bbd6ee77123b0b18b18183791e27a9593b3dcbd91245",
+      "depth": 3,
+      "parent_id": 17,
+      "action_from_parent": "Learn more",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "private sales and events",
+        "Learn more"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/user-guides/home#product-editions"
+      }
+    },
+    {
+      "node_id": 30,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/user-guides/home",
+      "dom_hash": "a448723378b0e38a2c8600546d5bb8d7dcd46310767888ec345d0d6902c31215",
+      "depth": 3,
+      "parent_id": 17,
+      "action_from_parent": "Toggle left rail",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "private sales and events",
+        "Toggle left rail"
+      ],
+      "metadata": {
+        "selector": "button[aria-label='Toggle left rail']",
+        "action_type": "click",
+        "target_url": null
+      }
+    },
+    {
+      "node_id": 31,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/user-guides/home",
+      "dom_hash": "bc7f123d2fc17f57c1fb9326f64916ed2b4799dc907f74cce246d17088cf06e0",
+      "depth": 3,
+      "parent_id": 17,
+      "action_from_parent": "Toggle right rail",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "private sales and events",
+        "Toggle right rail"
+      ],
+      "metadata": {
+        "selector": "button[aria-label='Toggle right rail']",
+        "action_type": "click",
+        "target_url": null
+      }
+    },
+    {
+      "node_id": 32,
+      "url": "https://experienceleague.adobe.com/en/docs",
+      "dom_hash": "eb0efa8679b907c5f29f0c1b8bb340d34cb33e87ed70095614a5a15a3e364f40",
+      "depth": 3,
+      "parent_id": 17,
+      "action_from_parent": "Documentation",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "private sales and events",
+        "Documentation"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/"
+      }
+    },
+    {
+      "node_id": 33,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce",
+      "dom_hash": "6d65595a1a5dde529a51f4e0768a790f14d2a880220d3caa26314b58ff34507c",
+      "depth": 3,
+      "parent_id": 17,
+      "action_from_parent": "Commerce",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "private sales and events",
+        "Commerce"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(2)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce"
+      }
+    },
+    {
+      "node_id": 34,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/private-sales-reports",
+      "dom_hash": "94ba586fed80ad2c018d22b412aae23ebb62f5324fc45a67f63d951472e4831a",
+      "depth": 3,
+      "parent_id": 17,
+      "action_from_parent": "Promotions/Events",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "private sales and events",
+        "Promotions/Events"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/private-sales-reports"
+      }
+    },
+    {
+      "node_id": 35,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/commerce-account/commerce-account-share",
+      "dom_hash": "118ed02b0430c35f19fdc8c3680fde60567d13443b63efac0e165917d16b458e",
+      "depth": 3,
+      "parent_id": 18,
+      "action_from_parent": "Share a Commerce account",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Site-Wide Analysis Tool",
+        "Share a Commerce account"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/commerce-account/commerce-account-share"
+      }
+    },
+    {
+      "node_id": 36,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/systems/user-accounts/permissions-user-roles",
+      "dom_hash": "9dee179cf999fcbc1161f591e8c67bd13d33ce05e9439851efcba36edee0b701",
+      "depth": 3,
+      "parent_id": 18,
+      "action_from_parent": "assigned user role",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Site-Wide Analysis Tool",
+        "assigned user role"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/systems/user-accounts/permissions-user-roles?lang=en"
+      }
+    },
+    {
+      "node_id": 37,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce/user-guides/product-solutions",
+      "dom_hash": "8132f70fc2a6cd6e88ea4f0b96b03446f6aa7213b1064623ecc453e3cd2734c1",
+      "depth": 3,
+      "parent_id": 18,
+      "action_from_parent": "PaaS only",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Site-Wide Analysis Tool",
+        "PaaS only"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce/user-guides/product-solutions?lang=en"
+      }
+    },
+    {
+      "node_id": 38,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/systems/tools/developer-tools",
+      "dom_hash": "173b29129a8494d9892d6d7938234af29e56d37e1ddbbc64a6b84a4333adc9dc",
+      "depth": 3,
+      "parent_id": 18,
+      "action_from_parent": "production mode",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Site-Wide Analysis Tool",
+        "production mode"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/systems/tools/developer-tools?lang=en#operation-modes"
+      }
+    },
+    {
+      "node_id": 39,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/systems/user-accounts/permissions-user-roles",
+      "dom_hash": "f5f04871eec43b4167a8d259dba19dacd16d5df6a8cfaa15588d27f45071e175",
+      "depth": 3,
+      "parent_id": 18,
+      "action_from_parent": "role resources",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Site-Wide Analysis Tool",
+        "role resources"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(2)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/systems/user-accounts/permissions-user-roles?lang=en"
+      }
+    },
+    {
+      "node_id": 40,
+      "url": "https://experienceleague.adobe.com/en/docs/experience-cloud-kcs/kbarticles/ka-26852",
+      "dom_hash": "36d832ac95cc77934048f72bdb553db991a6b42b56d92c4bf226d9edf3549cd0",
+      "depth": 3,
+      "parent_id": 18,
+      "action_from_parent": "Support article",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Site-Wide Analysis Tool",
+        "Support article"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-knowledge-base/kb/troubleshooting/miscellaneous/403-errors-when-accessing-site-wide-analysis-tool-on-magento?lang=en"
+      }
+    },
+    {
+      "node_id": 41,
+      "url": "https://experienceleague.adobe.com/en/docs/experience-cloud-kcs/kbarticles/ka-26852",
+      "dom_hash": "67d0618d6c98397ba14b6d3121e943ff6e7cd6da171502c4b41cd089039186a4",
+      "depth": 3,
+      "parent_id": 18,
+      "action_from_parent": "Toggle left rail",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Site-Wide Analysis Tool",
+        "Toggle left rail"
+      ],
+      "metadata": {
+        "selector": "button[aria-label='Toggle left rail']",
+        "action_type": "click",
+        "target_url": null
+      }
+    },
+    {
+      "node_id": 42,
+      "url": "https://experienceleague.adobe.com/en/docs/experience-cloud-kcs/kbarticles/ka-26852",
+      "dom_hash": "eeb24714c227565b86e341a072d6b27724cd9df4a130d00dd3606c8debcce250",
+      "depth": 3,
+      "parent_id": 18,
+      "action_from_parent": "Toggle right rail",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Site-Wide Analysis Tool",
+        "Toggle right rail"
+      ],
+      "metadata": {
+        "selector": "button[aria-label='Toggle right rail']",
+        "action_type": "click",
+        "target_url": null
+      }
+    },
+    {
+      "node_id": 43,
+      "url": "https://experienceleague.adobe.com/en/docs",
+      "dom_hash": "586d2f8b4fa38044a4e1a0fd7a1eeac29cc413548e3f7627671d528ff017fcac",
+      "depth": 3,
+      "parent_id": 18,
+      "action_from_parent": "Documentation",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Site-Wide Analysis Tool",
+        "Documentation"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/"
+      }
+    },
+    {
+      "node_id": 44,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce",
+      "dom_hash": "db9c615877d3a2cef5cfb4a893a2d4649d6dd76878fb6652cf38cc731f5544c6",
+      "depth": 3,
+      "parent_id": 18,
+      "action_from_parent": "Commerce",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Site-Wide Analysis Tool",
+        "Commerce"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(2)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce"
+      }
+    },
+    {
+      "node_id": 45,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/user-guides/home",
+      "dom_hash": "103332c4c297f4dbd003afe506f28594623517a78cedc80f00ba7ebbfa259615",
+      "depth": 3,
+      "parent_id": 19,
+      "action_from_parent": "Adobe Commerce 2.4 Admin User Guides",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Getting Started",
+        "Adobe Commerce 2.4 Admin User Guides"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/user-guides/home"
+      }
+    },
+    {
+      "node_id": 46,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce/user-guides/home",
+      "dom_hash": "e308f8bac2ec4b23380d271b230cba850291b43e84df40d65970583724321f1a",
+      "depth": 3,
+      "parent_id": 19,
+      "action_from_parent": "Services for Adobe Commerce Documentation",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Getting Started",
+        "Services for Adobe Commerce Documentation"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce/user-guides/home"
+      }
+    },
+    {
+      "node_id": 47,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-on-cloud/user-guide/overview",
+      "dom_hash": "159015aae8ce9943f8eda7320e43addefae7db421fa56150093e530ca59012b1",
+      "depth": 3,
+      "parent_id": 19,
+      "action_from_parent": "Commerce on Cloud Infrastructure Guide",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Getting Started",
+        "Commerce on Cloud Infrastructure Guide"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-cloud-service/user-guide/overview"
+      }
+    },
+    {
+      "node_id": 48,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-operations/operational-guides/home",
+      "dom_hash": "56757c4ae91287a9acb431f558e74ea999347ee77e31d2d96b301e33fbf4419c",
+      "depth": 3,
+      "parent_id": 19,
+      "action_from_parent": "Adobe Commerce 2.4 Operational Guides",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Getting Started",
+        "Adobe Commerce 2.4 Operational Guides"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-operations/operational-guides/home"
+      }
+    },
+    {
+      "node_id": 49,
+      "url": "https://developer.adobe.com/commerce/docs",
+      "dom_hash": "144079deb35c755b5701cef3b816c433f9374380388b86d2491c119eae9328a5",
+      "depth": 3,
+      "parent_id": 19,
+      "action_from_parent": "Adobe Commerce 2.4 Developer Documentation",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Getting Started",
+        "Adobe Commerce 2.4 Developer Documentation"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://developer.adobe.com/commerce/docs"
+      }
+    },
+    {
+      "node_id": 50,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/login-urls",
+      "dom_hash": "3e5eb3b43ad0091deefe6adee7b39643fbbfb6f3a30a236f2928d3973496bc9b",
+      "depth": 3,
+      "parent_id": 19,
+      "action_from_parent": "Login Credentials and URLs",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Getting Started",
+        "Login Credentials and URLs"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/login-urls"
+      }
+    },
+    {
+      "node_id": 51,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/setup/websites-stores-views",
+      "dom_hash": "d99a86ed2df21203aa7a64fb31b5ef007a983d7faa18ac8efd2548c1fb438821",
+      "depth": 3,
+      "parent_id": 19,
+      "action_from_parent": "Basic Setup and Configuration",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Getting Started",
+        "Basic Setup and Configuration"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/setup/websites-stores-views"
+      }
+    },
+    {
+      "node_id": 52,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/guide-overview",
+      "dom_hash": "768869e6e85bc26577dd2352fab46dd34b6fc06ebbf7d5bbf1f6b677ddd2fa6c",
+      "depth": 3,
+      "parent_id": 19,
+      "action_from_parent": "Admin Workspace",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Getting Started",
+        "Admin Workspace"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/guide-overview"
+      }
+    },
+    {
+      "node_id": 53,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/commerce-account/commerce-account-create",
+      "dom_hash": "326a7cbd974cc289e2f900bca07b361737e77dd3966d97703f9fed5f7b4b65c0",
+      "depth": 3,
+      "parent_id": 19,
+      "action_from_parent": "Commerce accounts",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Getting Started",
+        "Commerce accounts"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/commerce-account/commerce-account-create"
+      }
+    },
+    {
+      "node_id": 54,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce/cloud-service/overview",
+      "dom_hash": "5ed1fd18e263f374353c55dec97bae22068562417a6c00c60acbe26470413445",
+      "depth": 3,
+      "parent_id": 20,
+      "action_from_parent": "Adobe Commerce as a Cloud Service",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "PaaS only",
+        "Adobe Commerce as a Cloud Service"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce/cloud-service/overview"
+      }
+    },
+    {
+      "node_id": 55,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-on-cloud/user-guide/overview",
+      "dom_hash": "6006ece706d68afc2def2b718b801b5cb6807e7f342a61761c694140d261aabb",
+      "depth": 3,
+      "parent_id": 20,
+      "action_from_parent": "Adobe Commerce on Cloud",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "PaaS only",
+        "Adobe Commerce on Cloud"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-on-cloud/user-guide/overview?lang=en"
+      }
+    },
+    {
+      "node_id": 56,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce/optimizer/overview",
+      "dom_hash": "2c9e3e25d80af2a729722dcf2a69503b02e02384d362a409d48be27f62396f45",
+      "depth": 3,
+      "parent_id": 20,
+      "action_from_parent": "Adobe Commerce Optimizer",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "PaaS only",
+        "Adobe Commerce Optimizer"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(2)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce/optimizer/overview"
+      }
+    },
+    {
+      "node_id": 57,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce/user-guides/home",
+      "dom_hash": "7a115cee4c765019154b2d5f306baf4885f5328711ae70592cd4df2584c9570d",
+      "depth": 3,
+      "parent_id": 20,
+      "action_from_parent": "Services Guides",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "PaaS only",
+        "Services Guides"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(3)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce/user-guides/home"
+      }
+    },
+    {
+      "node_id": 58,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce/user-guides/product-solutions",
+      "dom_hash": "8607379b6e45f30b2e7f78c1b47b961b98ca1d360152d5d72447827dd0b2b715",
+      "depth": 3,
+      "parent_id": 20,
+      "action_from_parent": "PaaS only",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "PaaS only",
+        "PaaS only"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce/user-guides/product-solutions?lang=en"
+      }
+    },
+    {
+      "node_id": 59,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce",
+      "dom_hash": "a149a2f4c7871c9b378571a8620ee48d9823fd0c0306d2472fe9133a09dc2c7f",
+      "depth": 3,
+      "parent_id": 20,
+      "action_from_parent": "Experience League",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "PaaS only",
+        "Experience League"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce?lang=en"
+      }
+    },
+    {
+      "node_id": 60,
+      "url": "https://developer.adobe.com/commerce/docs",
+      "dom_hash": "72b6864dfaf62e5f8c0d8dfaeee61b8ff7acd79b3abf841df31cb73c792e78a5",
+      "depth": 3,
+      "parent_id": 20,
+      "action_from_parent": "Adobe Developer",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "PaaS only",
+        "Adobe Developer"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(2)",
+        "action_type": "click",
+        "target_url": "https://developer.adobe.com/commerce/docs/"
+      }
+    },
+    {
+      "node_id": 61,
+      "url": "https://developer.adobe.com/commerce/docs",
+      "dom_hash": "0741b665ebeae3c81bf97f54f140751f7cb16713b76028e23e820675a05d924c",
+      "depth": 3,
+      "parent_id": 20,
+      "action_from_parent": "Toggle left rail",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "PaaS only",
+        "Toggle left rail"
+      ],
+      "metadata": {
+        "selector": "button[aria-label='Toggle left rail']",
+        "action_type": "click",
+        "target_url": null
+      }
+    },
+    {
+      "node_id": 62,
+      "url": "https://experienceleague.adobe.com/en/docs",
+      "dom_hash": "090b59c675b2d75702bf332a5f1f4d6a3cc8b27c341ba3888a2943518afa8437",
+      "depth": 3,
+      "parent_id": 20,
+      "action_from_parent": "Documentation",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "PaaS only",
+        "Documentation"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/"
+      }
+    },
+    {
+      "node_id": 63,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/guide-overview",
+      "dom_hash": "dae00575fbe9ca6a9a7bdc2217e329c3e0ceb327c911bfd860f338fa0a7b0efb",
+      "depth": 3,
+      "parent_id": 21,
+      "action_from_parent": "Getting Started",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Admin Workspace",
+        "Getting Started"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(3)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/guide-overview"
+      }
+    },
+    {
+      "node_id": 64,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce/user-guides/product-solutions",
+      "dom_hash": "ffb6e90109279b567b1081bf4d6ff547260e923db8711707fdb3c15a3385ff0f",
+      "depth": 3,
+      "parent_id": 21,
+      "action_from_parent": "PaaS only",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Admin Workspace",
+        "PaaS only"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce/user-guides/product-solutions?lang=en"
+      }
+    },
+    {
+      "node_id": 65,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/reports-menu",
+      "dom_hash": "3b5440f5ae6a3722554831c3075a7b986a63250ae4c11f57dd7b291ce067a354",
+      "depth": 3,
+      "parent_id": 21,
+      "action_from_parent": "Admin Workspace",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Admin Workspace",
+        "Admin Workspace"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/reports-menu"
+      }
+    },
+    {
+      "node_id": 66,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/marketing-reports",
+      "dom_hash": "eeab7f83e2195917450b53d031f5a414249951fc036996a040e84628a23957e4",
+      "depth": 3,
+      "parent_id": 21,
+      "action_from_parent": "marketing reports",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Admin Workspace",
+        "marketing reports"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/marketing-reports"
+      }
+    },
+    {
+      "node_id": 67,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/review-reports",
+      "dom_hash": "7594743c702758069c4d57bff940903e6d94e7fa9c82a5f862e1d3712bd45f84",
+      "depth": 3,
+      "parent_id": 21,
+      "action_from_parent": "review reports",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Admin Workspace",
+        "review reports"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/review-reports"
+      }
+    },
+    {
+      "node_id": 68,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/sales-reports",
+      "dom_hash": "e31931590d9e8762b87ea6cb3d614862da5a2ccbc1825b024d5a46383a579df2",
+      "depth": 3,
+      "parent_id": 21,
+      "action_from_parent": "sales reports",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Admin Workspace",
+        "sales reports"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/sales-reports"
+      }
+    },
+    {
+      "node_id": 69,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/customer-reports",
+      "dom_hash": "042039a94b68189e0843dd9c9248199a9b347b19fe8a624eba9d82f23eab966c",
+      "depth": 3,
+      "parent_id": 21,
+      "action_from_parent": "customer reports",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Admin Workspace",
+        "customer reports"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/customer-reports"
+      }
+    },
+    {
+      "node_id": 70,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/product-reports",
+      "dom_hash": "6946e452a39702c9da9ccd2e59c5992b62d7e401300e008a9243da1973bce33e",
+      "depth": 3,
+      "parent_id": 21,
+      "action_from_parent": "product reports",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "Admin Workspace",
+        "product reports"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/product-reports"
+      }
+    },
+    {
+      "node_id": 71,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/marketing-reports",
+      "dom_hash": "55c93793eb51758508e30d9aa27725ea9d332b3dc614cc32d6ae09e84a95232c",
+      "depth": 3,
+      "parent_id": 22,
+      "action_from_parent": "Marketing Tools",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "marketing reports",
+        "Marketing Tools"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/marketing-reports"
+      }
+    },
+    {
+      "node_id": 72,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/catalog/catalog/search/search-terms",
+      "dom_hash": "47c1a59010ca2e77d05264954b72bcf90ceccbc593e085ed416e94ebdd2589b7",
+      "depth": 3,
+      "parent_id": 22,
+      "action_from_parent": "Search Terms",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "marketing reports",
+        "Search Terms"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/catalog/catalog/search/search-terms#search-terms-report"
+      }
+    },
+    {
+      "node_id": 73,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/catalog/catalog/search/search-terms",
+      "dom_hash": "f51aad8e66e30c24f004faf9bac86ecaffc4183477984fcb6f86aa634520235b",
+      "depth": 3,
+      "parent_id": 22,
+      "action_from_parent": "Toggle left rail",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "marketing reports",
+        "Toggle left rail"
+      ],
+      "metadata": {
+        "selector": "button[aria-label='Toggle left rail']",
+        "action_type": "click",
+        "target_url": null
+      }
+    },
+    {
+      "node_id": 74,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce",
+      "dom_hash": "7cc6e3533d21a05d118860f6b032de5df71b32534ab4fcf2225ad38012c44570",
+      "depth": 3,
+      "parent_id": 22,
+      "action_from_parent": "Commerce",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "marketing reports",
+        "Commerce"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(2)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce"
+      }
+    },
+    {
+      "node_id": 75,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/marketing-reports",
+      "dom_hash": "9e9e1f6e5c89b2db31ec5e186213600543845a257c6d219dfbb825c46cdbddaf",
+      "depth": 3,
+      "parent_id": 22,
+      "action_from_parent": "a:nth-of-type(1)",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "marketing reports",
+        "a:nth-of-type(1)"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/marketing-reports"
+      }
+    },
+    {
+      "node_id": 76,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/guide-overview",
+      "dom_hash": "06974c784dcecbc94437d813bd3d32699e590e5deb2477c58b9099347b423b48",
+      "depth": 3,
+      "parent_id": 23,
+      "action_from_parent": "Getting Started",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "review reports",
+        "Getting Started"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(3)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/guide-overview"
+      }
+    },
+    {
+      "node_id": 77,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce/user-guides/product-solutions",
+      "dom_hash": "71312d5a8d3bd8283ecb29260be1544ae6f4163e738f00f985cbbef0fbf5be87",
+      "depth": 3,
+      "parent_id": 23,
+      "action_from_parent": "Toggle left rail",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "review reports",
+        "Toggle left rail"
+      ],
+      "metadata": {
+        "selector": "button[aria-label='Toggle left rail']",
+        "action_type": "click",
+        "target_url": null
+      }
+    },
+    {
+      "node_id": 78,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/review-reports",
+      "dom_hash": "0df95505c0d573b5e425ced5bf796e44e8ba9cce2b7506c2d7fdd98ef1628d9c",
+      "depth": 3,
+      "parent_id": 23,
+      "action_from_parent": "Reporting",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "review reports",
+        "Reporting"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/review-reports"
+      }
+    },
+    {
+      "node_id": 79,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/review-reports",
+      "dom_hash": "29b1b1db8effc16f70365018b25aa775c356dd62f11bc87cbbc32fab2050e46a",
+      "depth": 3,
+      "parent_id": 23,
+      "action_from_parent": "Customers",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "review reports",
+        "Customers"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/review-reports"
+      }
+    },
+    {
+      "node_id": 80,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/stores-sales/payments/paypal/paypal-settlement-reports",
+      "dom_hash": "741e993dd1ac308052903fdd234bc66f37c355e902e941e08a4a7f9a78aa7dc3",
+      "depth": 3,
+      "parent_id": 24,
+      "action_from_parent": "PayPal Settlement reports",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "sales reports",
+        "PayPal Settlement reports"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/stores-sales/payments/paypal/paypal-settlement-reports"
+      }
+    },
+    {
+      "node_id": 81,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/marketing/promotions/cart-rules/price-rules-cart-coupon",
+      "dom_hash": "654c437186029ba46dea6e37cd7640f3fb44569ef3ba1df3166e8c3d55d9dce9",
+      "depth": 3,
+      "parent_id": 24,
+      "action_from_parent": "Coupons reporting",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "sales reports",
+        "Coupons reporting"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/marketing/promotions/cart-rules/price-rules-cart-coupon#coupons-report"
+      }
+    },
+    {
+      "node_id": 82,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/marketing/promotions/cart-rules/price-rules-cart-coupon",
+      "dom_hash": "32d5822dd96fee0804b7c77eb9a47dcd87e3623b51d126670ac1c09775d889f9",
+      "depth": 3,
+      "parent_id": 24,
+      "action_from_parent": "Toggle left rail",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "sales reports",
+        "Toggle left rail"
+      ],
+      "metadata": {
+        "selector": "button[aria-label='Toggle left rail']",
+        "action_type": "click",
+        "target_url": null
+      }
+    },
+    {
+      "node_id": 83,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce",
+      "dom_hash": "b5680b5282d3cb592a45e9671d82b81fe0eeb7dc1ca8dd00c1a058619e537f1b",
+      "depth": 3,
+      "parent_id": 24,
+      "action_from_parent": "Commerce",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "sales reports",
+        "Commerce"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(2)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce"
+      }
+    },
+    {
+      "node_id": 84,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/sales-reports",
+      "dom_hash": "0451fe19a1fcf7707cc482cc342bdc39e5474f9af16bff73a7c3aeefe3ef51e8",
+      "depth": 3,
+      "parent_id": 24,
+      "action_from_parent": "Reporting",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "sales reports",
+        "Reporting"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/sales-reports"
+      }
+    },
+    {
+      "node_id": 85,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/sales-reports",
+      "dom_hash": "352c3272ba782d60e24a5b5fb909e8afb768eb0c86f936e48ddf62e569d7ed1e",
+      "depth": 3,
+      "parent_id": 24,
+      "action_from_parent": "Orders",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "sales reports",
+        "Orders"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/sales-reports"
+      }
+    },
+    {
+      "node_id": 86,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/customer-reports",
+      "dom_hash": "55f19d66b28f881a8a19fb87cf65a38b45c332b1536b3c3cb8b458eb769c16fe",
+      "depth": 3,
+      "parent_id": 25,
+      "action_from_parent": "Copy link Copy link URL",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "customer reports",
+        "Copy link Copy link URL"
+      ],
+      "metadata": {
+        "selector": "button[aria-label='Copy link']",
+        "action_type": "click",
+        "target_url": null
+      }
+    },
+    {
+      "node_id": 87,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/guide-overview",
+      "dom_hash": "73632116bbd550bdff51cc3b3bda58d8b4a04d2e4d6a8f29cd97bd307e0d34b2",
+      "depth": 3,
+      "parent_id": 25,
+      "action_from_parent": "Adobe Commerce Admin Getting Started Guide",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "customer reports",
+        "Adobe Commerce Admin Getting Started Guide"
+      ],
+      "metadata": {
+        "selector": "a.toc-item",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/guide-overview"
+      }
+    },
+    {
+      "node_id": 88,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/customer-reports",
+      "dom_hash": "474a9042645a4c7382af3eee9c07806bb3e99529e3710307612070e13e52518f",
+      "depth": 3,
+      "parent_id": 25,
+      "action_from_parent": "Adobe Identity Management Service (IMS) Integration",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "customer reports",
+        "Adobe Identity Management Service (IMS) Integration"
+      ],
+      "metadata": {
+        "selector": "a.toc-toggle",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/customer-reports#ims"
+      }
+    },
+    {
+      "node_id": 89,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/admin/ims/adobe-ims-config",
+      "dom_hash": "b02bb026a1f81f764b60ea7a5a4ffa422f981f0b0f17de0fb8a2e8dfcd1acd8e",
+      "depth": 3,
+      "parent_id": 25,
+      "action_from_parent": "Configure the Admin integration with IMS",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "customer reports",
+        "Configure the Admin integration with IMS"
+      ],
+      "metadata": {
+        "selector": "a.toc-item",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/admin/ims/adobe-ims-config"
+      }
+    },
+    {
+      "node_id": 90,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/admin/ims/adobe-ims-disable",
+      "dom_hash": "0b127602492de1e8fd75da73252ce40bcb6560cd52c215305f6b0e0ec57f23fb",
+      "depth": 3,
+      "parent_id": 25,
+      "action_from_parent": "Disable the Admin integration with IMS",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "customer reports",
+        "Disable the Admin integration with IMS"
+      ],
+      "metadata": {
+        "selector": "a.toc-item",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/admin/ims/adobe-ims-disable"
+      }
+    },
+    {
+      "node_id": 91,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/commerce-account/commerce-account-create",
+      "dom_hash": "65280b206e08b6cdd78dbad33a5ff1f9f71bfa05b2b550c6d679f0cbcb929298",
+      "depth": 3,
+      "parent_id": 25,
+      "action_from_parent": "Create and access your account",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "customer reports",
+        "Create and access your account"
+      ],
+      "metadata": {
+        "selector": "a.toc-item",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/commerce-account/commerce-account-create"
+      }
+    },
+    {
+      "node_id": 92,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/customer-reports",
+      "dom_hash": "2d5fa0488c8ebb191b2a65735413f6a6fcfba44ddf7cc68f924f3f7bb2a17931",
+      "depth": 3,
+      "parent_id": 25,
+      "action_from_parent": "HIPAA readiness on Adobe Commerce",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "customer reports",
+        "HIPAA readiness on Adobe Commerce"
+      ],
+      "metadata": {
+        "selector": "a.toc-toggle",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/customer-reports#hipaa-ready-service"
+      }
+    },
+    {
+      "node_id": 93,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/setup/websites-stores-views",
+      "dom_hash": "f629dc1c54184691b7243c38a9aa0642f297fa7681a7ce873998582d56e7637c",
+      "depth": 3,
+      "parent_id": 25,
+      "action_from_parent": "Site, store, and view scope",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "customer reports",
+        "Site, store, and view scope"
+      ],
+      "metadata": {
+        "selector": "a.toc-item",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/setup/websites-stores-views"
+      }
+    },
+    {
+      "node_id": 94,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/user-guides/home",
+      "dom_hash": "a82a4bb74e5a9a1775360cb72274ca1b64d7180c23c0bbf79d7124a1400b65a0",
+      "depth": 3,
+      "parent_id": 25,
+      "action_from_parent": "Return to Admin User Guides",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "customer reports",
+        "Return to Admin User Guides"
+      ],
+      "metadata": {
+        "selector": "a.toc-item",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/user-guides/home"
+      }
+    },
+    {
+      "node_id": 95,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/guide-overview",
+      "dom_hash": "c0d60f4d92d268df14d22b88e1380d81f84efacf4bc74a9e59dfcc8f1b1d008b",
+      "depth": 3,
+      "parent_id": 26,
+      "action_from_parent": "Getting Started",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "product reports",
+        "Getting Started"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(3)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/guide-overview"
+      }
+    },
+    {
+      "node_id": 96,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce/user-guides/product-solutions",
+      "dom_hash": "a1c60eafc487a40da4af153999f219727eb757b8fc8f34031045b456473a8242",
+      "depth": 3,
+      "parent_id": 26,
+      "action_from_parent": "PaaS only",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "product reports",
+        "PaaS only"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce/user-guides/product-solutions?lang=en"
+      }
+    },
+    {
+      "node_id": 97,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/inventory/introduction",
+      "dom_hash": "ff8c994b269660e1ac53787c4d11f086ac9c50d6fafdb94056e70b54516ca1a1",
+      "depth": 3,
+      "parent_id": 26,
+      "action_from_parent": "Inventory Management",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "product reports",
+        "Inventory Management"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/inventory/introduction"
+      }
+    },
+    {
+      "node_id": 98,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/inventory/introduction",
+      "dom_hash": "a8d092ef43b7761f84688ef6d9617efaa67f2c3d7e9b1e6e8a22d5079f4641b3",
+      "depth": 3,
+      "parent_id": 26,
+      "action_from_parent": "Toggle left rail",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "product reports",
+        "Toggle left rail"
+      ],
+      "metadata": {
+        "selector": "button[aria-label='Toggle left rail']",
+        "action_type": "click",
+        "target_url": null
+      }
+    },
+    {
+      "node_id": 99,
+      "url": "https://experienceleague.adobe.com/en/docs",
+      "dom_hash": "506044657f38a91e74664d6647710e9ff3c36e9c64e19ac90c533d7f74faf416",
+      "depth": 3,
+      "parent_id": 26,
+      "action_from_parent": "Documentation",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "product reports",
+        "Documentation"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/"
+      }
+    },
+    {
+      "node_id": 100,
+      "url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/product-reports",
+      "dom_hash": "6061f099e174e9feb4c1ceccda0aa9be258ac8aae2a58871c1e0838c8cebcf82",
+      "depth": 3,
+      "parent_id": 26,
+      "action_from_parent": "Products",
+      "storage_state": null,
+      "trace": [
+        "Go to Advanced Reporting",
+        "product reports",
+        "Products"
+      ],
+      "metadata": {
+        "selector": "a:nth-of-type(1)",
+        "action_type": "click",
+        "target_url": "https://experienceleague.adobe.com/en/docs/commerce-admin/start/reporting/product-reports"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": 0,
+      "to": 1,
+      "action": "Account Setting ( admin )"
+    },
+    {
+      "from": 0,
+      "to": 2,
+      "action": "Login as Customer Log"
+    },
+    {
+      "from": 0,
+      "to": 3,
+      "action": "Tax Zones and Rates"
+    },
+    {
+      "from": 0,
+      "to": 4,
+      "action": "Find Partners & Extensions"
+    },
+    {
+      "from": 0,
+      "to": 5,
+      "action": "All Store Views"
+    },
+    {
+      "from": 0,
+      "to": 6,
+      "action": "Go to Advanced Reporting"
+    },
+    {
+      "from": 0,
+      "to": 7,
+      "action": "Braintree Virtual Terminal"
+    },
+    {
+      "from": 0,
+      "to": 8,
+      "action": "Catalog Price Rule"
+    },
+    {
+      "from": 0,
+      "to": 9,
+      "action": "Cart Price Rules"
+    },
+    {
+      "from": 0,
+      "to": 10,
+      "action": "Products in Cart"
+    },
+    {
+      "from": 1,
+      "to": 11,
+      "action": "Account Setting ( admin )"
+    },
+    {
+      "from": 1,
+      "to": 12,
+      "action": "Find Partners & Extensions"
+    },
+    {
+      "from": 1,
+      "to": 13,
+      "action": "Cart Price Rules"
+    },
+    {
+      "from": 1,
+      "to": 14,
+      "action": "Newsletter Problem Reports"
+    },
+    {
+      "from": 1,
+      "to": 15,
+      "action": "Terms and Conditions"
+    },
+    {
+      "from": 3,
+      "to": 16,
+      "action": "Add New Tax Rate"
+    },
+    {
+      "from": 6,
+      "to": 17,
+      "action": "private sales and events"
+    },
+    {
+      "from": 6,
+      "to": 18,
+      "action": "Site-Wide Analysis Tool"
+    },
+    {
+      "from": 6,
+      "to": 19,
+      "action": "Getting Started"
+    },
+    {
+      "from": 6,
+      "to": 20,
+      "action": "PaaS only"
+    },
+    {
+      "from": 6,
+      "to": 21,
+      "action": "Admin Workspace"
+    },
+    {
+      "from": 6,
+      "to": 22,
+      "action": "marketing reports"
+    },
+    {
+      "from": 6,
+      "to": 23,
+      "action": "review reports"
+    },
+    {
+      "from": 6,
+      "to": 24,
+      "action": "sales reports"
+    },
+    {
+      "from": 6,
+      "to": 25,
+      "action": "customer reports"
+    },
+    {
+      "from": 6,
+      "to": 26,
+      "action": "product reports"
+    },
+    {
+      "from": 17,
+      "to": 27,
+      "action": "events and private sales"
+    },
+    {
+      "from": 17,
+      "to": 28,
+      "action": "Getting Started"
+    },
+    {
+      "from": 17,
+      "to": 29,
+      "action": "Learn more"
+    },
+    {
+      "from": 17,
+      "to": 30,
+      "action": "Toggle left rail"
+    },
+    {
+      "from": 17,
+      "to": 31,
+      "action": "Toggle right rail"
+    },
+    {
+      "from": 17,
+      "to": 32,
+      "action": "Documentation"
+    },
+    {
+      "from": 17,
+      "to": 33,
+      "action": "Commerce"
+    },
+    {
+      "from": 17,
+      "to": 34,
+      "action": "Promotions/Events"
+    },
+    {
+      "from": 18,
+      "to": 35,
+      "action": "Share a Commerce account"
+    },
+    {
+      "from": 18,
+      "to": 36,
+      "action": "assigned user role"
+    },
+    {
+      "from": 18,
+      "to": 37,
+      "action": "PaaS only"
+    },
+    {
+      "from": 18,
+      "to": 38,
+      "action": "production mode"
+    },
+    {
+      "from": 18,
+      "to": 39,
+      "action": "role resources"
+    },
+    {
+      "from": 18,
+      "to": 40,
+      "action": "Support article"
+    },
+    {
+      "from": 18,
+      "to": 41,
+      "action": "Toggle left rail"
+    },
+    {
+      "from": 18,
+      "to": 42,
+      "action": "Toggle right rail"
+    },
+    {
+      "from": 18,
+      "to": 43,
+      "action": "Documentation"
+    },
+    {
+      "from": 18,
+      "to": 44,
+      "action": "Commerce"
+    },
+    {
+      "from": 19,
+      "to": 45,
+      "action": "Adobe Commerce 2.4 Admin User Guides"
+    },
+    {
+      "from": 19,
+      "to": 46,
+      "action": "Services for Adobe Commerce Documentation"
+    },
+    {
+      "from": 19,
+      "to": 47,
+      "action": "Commerce on Cloud Infrastructure Guide"
+    },
+    {
+      "from": 19,
+      "to": 48,
+      "action": "Adobe Commerce 2.4 Operational Guides"
+    },
+    {
+      "from": 19,
+      "to": 49,
+      "action": "Adobe Commerce 2.4 Developer Documentation"
+    },
+    {
+      "from": 19,
+      "to": 50,
+      "action": "Login Credentials and URLs"
+    },
+    {
+      "from": 19,
+      "to": 51,
+      "action": "Basic Setup and Configuration"
+    },
+    {
+      "from": 19,
+      "to": 52,
+      "action": "Admin Workspace"
+    },
+    {
+      "from": 19,
+      "to": 53,
+      "action": "Commerce accounts"
+    },
+    {
+      "from": 20,
+      "to": 54,
+      "action": "Adobe Commerce as a Cloud Service"
+    },
+    {
+      "from": 20,
+      "to": 55,
+      "action": "Adobe Commerce on Cloud"
+    },
+    {
+      "from": 20,
+      "to": 56,
+      "action": "Adobe Commerce Optimizer"
+    },
+    {
+      "from": 20,
+      "to": 57,
+      "action": "Services Guides"
+    },
+    {
+      "from": 20,
+      "to": 58,
+      "action": "PaaS only"
+    },
+    {
+      "from": 20,
+      "to": 59,
+      "action": "Experience League"
+    },
+    {
+      "from": 20,
+      "to": 60,
+      "action": "Adobe Developer"
+    },
+    {
+      "from": 20,
+      "to": 61,
+      "action": "Toggle left rail"
+    },
+    {
+      "from": 20,
+      "to": 62,
+      "action": "Documentation"
+    },
+    {
+      "from": 21,
+      "to": 63,
+      "action": "Getting Started"
+    },
+    {
+      "from": 21,
+      "to": 64,
+      "action": "PaaS only"
+    },
+    {
+      "from": 21,
+      "to": 65,
+      "action": "Admin Workspace"
+    },
+    {
+      "from": 21,
+      "to": 66,
+      "action": "marketing reports"
+    },
+    {
+      "from": 21,
+      "to": 67,
+      "action": "review reports"
+    },
+    {
+      "from": 21,
+      "to": 68,
+      "action": "sales reports"
+    },
+    {
+      "from": 21,
+      "to": 69,
+      "action": "customer reports"
+    },
+    {
+      "from": 21,
+      "to": 70,
+      "action": "product reports"
+    },
+    {
+      "from": 22,
+      "to": 71,
+      "action": "Marketing Tools"
+    },
+    {
+      "from": 22,
+      "to": 72,
+      "action": "Search Terms"
+    },
+    {
+      "from": 22,
+      "to": 73,
+      "action": "Toggle left rail"
+    },
+    {
+      "from": 22,
+      "to": 74,
+      "action": "Commerce"
+    },
+    {
+      "from": 22,
+      "to": 75,
+      "action": "a:nth-of-type(1)"
+    },
+    {
+      "from": 23,
+      "to": 76,
+      "action": "Getting Started"
+    },
+    {
+      "from": 23,
+      "to": 77,
+      "action": "Toggle left rail"
+    },
+    {
+      "from": 23,
+      "to": 78,
+      "action": "Reporting"
+    },
+    {
+      "from": 23,
+      "to": 79,
+      "action": "Customers"
+    },
+    {
+      "from": 24,
+      "to": 80,
+      "action": "PayPal Settlement reports"
+    },
+    {
+      "from": 24,
+      "to": 81,
+      "action": "Coupons reporting"
+    },
+    {
+      "from": 24,
+      "to": 82,
+      "action": "Toggle left rail"
+    },
+    {
+      "from": 24,
+      "to": 83,
+      "action": "Commerce"
+    },
+    {
+      "from": 24,
+      "to": 84,
+      "action": "Reporting"
+    },
+    {
+      "from": 24,
+      "to": 85,
+      "action": "Orders"
+    },
+    {
+      "from": 25,
+      "to": 86,
+      "action": "Copy link Copy link URL"
+    },
+    {
+      "from": 25,
+      "to": 87,
+      "action": "Adobe Commerce Admin Getting Started Guide"
+    },
+    {
+      "from": 25,
+      "to": 88,
+      "action": "Adobe Identity Management Service (IMS) Integration"
+    },
+    {
+      "from": 25,
+      "to": 89,
+      "action": "Configure the Admin integration with IMS"
+    },
+    {
+      "from": 25,
+      "to": 90,
+      "action": "Disable the Admin integration with IMS"
+    },
+    {
+      "from": 25,
+      "to": 91,
+      "action": "Create and access your account"
+    },
+    {
+      "from": 25,
+      "to": 92,
+      "action": "HIPAA readiness on Adobe Commerce"
+    },
+    {
+      "from": 25,
+      "to": 93,
+      "action": "Site, store, and view scope"
+    },
+    {
+      "from": 25,
+      "to": 94,
+      "action": "Return to Admin User Guides"
+    },
+    {
+      "from": 26,
+      "to": 95,
+      "action": "Getting Started"
+    },
+    {
+      "from": 26,
+      "to": 96,
+      "action": "PaaS only"
+    },
+    {
+      "from": 26,
+      "to": 97,
+      "action": "Inventory Management"
+    },
+    {
+      "from": 26,
+      "to": 98,
+      "action": "Toggle left rail"
+    },
+    {
+      "from": 26,
+      "to": 99,
+      "action": "Documentation"
+    },
+    {
+      "from": 26,
+      "to": 100,
+      "action": "Products"
+    }
+  ]
+}
