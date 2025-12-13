@@ -11,6 +11,7 @@ logger = logging.getLogger(__name__)
 class Observation:
     url: str
     html: str
+    ax_nodes: Optional[List[dict]] = None
     storage_state: Optional[Any] = None
 
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable, List, Optional
 
@@ -85,6 +86,9 @@ class CategoryLLMPolicy:
     max_per_category: int = 2
     temperature: float = 0.2
     openai_client: Optional[Callable[..., Any]] = None  # 可注入自定义 client
+    call_count: int = 0
+    total_prompt_tokens: int = 0
+    total_completion_tokens: int = 0
 
     def rank(self, page_summary: str, interactions: List[Interaction]) -> List[Interaction]:
         if not interactions:
@@ -92,9 +96,18 @@ class CategoryLLMPolicy:
 
         prompt = self._build_prompt(page_summary, interactions)
         try:
+            logger.info(
+                "CategoryLLMPolicy invoking model=%s with %d interactions (per_page=%d, max_per_category=%d)",
+                self.model,
+                len(interactions),
+                self.per_page,
+                self.max_per_category,
+            )
             raw = self._call_model(prompt)
             order = self._parse_indexes(raw, len(interactions))
-        except Exception:  # pragma: no cover - 网络/依赖等异常时回退
+            logger.info("CategoryLLMPolicy parsed %d indexes from LLM response", len(order))
+        except Exception as exc:  # pragma: no cover - 网络/依赖等异常时回退
+            logger.warning("CategoryLLMPolicy failed to use LLM response, fallback to heuristic: %s", exc)
             return interactions[: self.per_page]
 
         ranked = []
@@ -122,6 +135,8 @@ class CategoryLLMPolicy:
                 raise RuntimeError("openai package is required for CategoryLLMPolicy") from exc
             client = OpenAI()
 
+        logger.debug("CategoryLLMPolicy prompt:\n%s", prompt)
+
         resp = client.chat.completions.create(
             model=self.model,
             temperature=self.temperature,
@@ -136,6 +151,23 @@ class CategoryLLMPolicy:
                 },
                 {"role": "user", "content": prompt},
             ],
+        )
+        self.call_count += 1
+        usage = getattr(resp, "usage", None)
+        if usage:
+            # OpenAI SDK returns usage as an object or dict-like
+            prompt_tokens = getattr(usage, "prompt_tokens", None) or getattr(usage, "prompt_tokens", 0)
+            completion_tokens = getattr(usage, "completion_tokens", None) or getattr(usage, "completion_tokens", 0)
+            if isinstance(usage, dict):
+                prompt_tokens = usage.get("prompt_tokens", prompt_tokens or 0)
+                completion_tokens = usage.get("completion_tokens", completion_tokens or 0)
+            self.total_prompt_tokens += int(prompt_tokens or 0)
+            self.total_completion_tokens += int(completion_tokens or 0)
+        logger.info(
+            "CategoryLLMPolicy usage: calls=%d prompt_tokens=%d completion_tokens=%d",
+            self.call_count,
+            self.total_prompt_tokens,
+            self.total_completion_tokens,
         )
         return resp.choices[0].message.content or ""
 
@@ -192,3 +224,4 @@ class CategoryLLMPolicy:
                     seen.add(idx)
                     category_counts[category] = category_counts.get(category, 0) + 1
         return order
+logger = logging.getLogger(__name__)

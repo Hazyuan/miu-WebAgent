@@ -42,12 +42,12 @@ class PlaywrightDriver:
     def reset(self, start_url: str) -> Observation:
         self._ensure_started()
         self._page.goto(start_url, wait_until="load")
-        return Observation(url=self._page.url, html=self._page.content(), storage_state=None)
+        return Observation(url=self._page.url, html=self._page.content(), ax_nodes=self._ax_snapshot(), storage_state=None)
 
     def restore(self, url: str, storage_state: Optional[Any] = None) -> Observation:
         self._ensure_started()
         self._page.goto(url, wait_until="load")
-        return Observation(url=self._page.url, html=self._page.content(), storage_state=None)
+        return Observation(url=self._page.url, html=self._page.content(), ax_nodes=self._ax_snapshot(), storage_state=None)
 
     def act(self, interaction, text_value: Optional[str] = None) -> Observation:
         self._ensure_started()
@@ -66,7 +66,7 @@ class PlaywrightDriver:
                 logger.warning("Unknown action_type %s, skipping", interaction.action_type)
         except Exception as exc:
             logger.warning("Playwright action failed (%s): %s", interaction.description, exc)
-        return Observation(url=self._page.url, html=self._page.content(), storage_state=None)
+        return Observation(url=self._page.url, html=self._page.content(), ax_nodes=self._ax_snapshot(), storage_state=None)
 
     def close(self):
         try:
@@ -79,3 +79,18 @@ class PlaywrightDriver:
             self._context = None
             self._page = None
             self._pw = None
+
+    def _ax_snapshot(self) -> Optional[list]:
+        try:
+            snap = self._page.accessibility.snapshot(root=None, interesting_only=False)
+            flat = []
+            def _walk(node, idx_iter):
+                nid = next(idx_iter)
+                flat.append({"id": nid, "name": node.get("name"), "role": node.get("role")})
+                for child in node.get("children", []) or []:
+                    _walk(child, idx_iter)
+            _walk(snap or {}, iter(range(1_000_000)))
+            return flat
+        except Exception as exc:  # pragma: no cover - best effort
+            logger.debug("accessibility snapshot failed: %s", exc)
+            return None

@@ -6,6 +6,7 @@ from collections import deque
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
 from .dedup import Deduper, canonicalize_url
 from .elements import Interaction, extract_interactions, fingerprint_dom
@@ -94,6 +95,7 @@ class ReplayTreeExplorer:
         max_depth: int = 2,
         max_nodes: int = 64,
         per_page: int = 6,
+        node_output_dir: Optional[Path] = None,
     ):
         self.driver = driver
         self.policy = policy
@@ -101,9 +103,11 @@ class ReplayTreeExplorer:
         self.max_depth = max_depth
         self.max_nodes = max_nodes
         self.per_page = per_page
+        self.node_output_dir = node_output_dir
 
     def explore(self, base_url: str) -> ReplayGraph:
         logger.info("Starting exploration from base_url=%s max_depth=%d max_nodes=%d per_page=%d", base_url, self.max_depth, self.max_nodes, self.per_page)
+        allowed_host = urlparse(base_url).netloc
         graph = ReplayGraph(root_url=base_url)
         root_obs = self.driver.reset(base_url)
         logger.info("Reset done url=%s", root_obs.url)
@@ -118,7 +122,9 @@ class ReplayTreeExplorer:
             action_from_parent=None,
             storage_state=root_obs.storage_state,
             trace=[],
+            metadata={"ax_nodes_count": len(root_obs.ax_nodes or [])},
         )
+        self._persist_node_obs(root_id, root_obs, graph)
 
         frontier = deque([root_id])
         while frontier and len(graph.nodes) < self.max_nodes:
@@ -134,6 +140,7 @@ class ReplayTreeExplorer:
                 page_obs.html,
                 base_url=node.url,
                 max_candidates=self.per_page * 3,
+                ax_nodes=page_obs.ax_nodes,
             )
             logger.info("Found %d interactions (top %d)", len(interactions), self.per_page * 3)
             if len(interactions) == 0:
@@ -151,6 +158,10 @@ class ReplayTreeExplorer:
             for interaction in ranked:
                 if taken >= self.per_page:
                     break
+                target_host = urlparse(interaction.target_url or "").netloc if interaction.target_url else allowed_host
+                if target_host and allowed_host and target_host != allowed_host:
+                    logger.info("    Skipping external target host=%s (base_host=%s)", target_host, allowed_host)
+                    continue
                 logger.info("  Action %d/%d: %s -> %s", taken + 1, self.per_page, interaction.description, interaction.target_url)
                 next_obs = self.driver.act(interaction, text_value=interaction.text_hint)
                 logger.info("    Visited url=%s", next_obs.url)
@@ -160,20 +171,26 @@ class ReplayTreeExplorer:
                     continue
                 self.deduper.mark(next_obs.url, next_dom)
                 child_trace = node.trace + [interaction.description]
+                action_label = interaction.ax_id or interaction.selector or interaction.description
+                edge_label = f"{interaction.action_type}:{action_label}"
                 child_id = graph.add_node(
                     url=canonicalize_url(next_obs.url),
                     dom_hash=next_dom,
                     depth=node.depth + 1,
                     parent_id=node.node_id,
-                    action_from_parent=interaction.description,
+                    action_from_parent=edge_label,
                     storage_state=next_obs.storage_state,
                     trace=child_trace,
                     metadata={
                         "selector": interaction.selector,
                         "action_type": interaction.action_type,
                         "target_url": interaction.target_url,
+                        "ax_id": interaction.ax_id,
+                        "action_desc": interaction.description,
+                        "ax_nodes_count": len(next_obs.ax_nodes or []),
                     },
                 )
+                self._persist_node_obs(child_id, next_obs, graph)
                 frontier.append(child_id)
                 taken += 1
 
@@ -181,5 +198,35 @@ class ReplayTreeExplorer:
             self.driver.restore(node.url, node.storage_state)
 
         logger.info("Finished exploration: %d nodes, %d edges", len(graph.nodes), len(graph.edges))
+        if hasattr(self.policy, "call_count"):
+            prompt_tokens = getattr(self.policy, "total_prompt_tokens", 0)
+            completion_tokens = getattr(self.policy, "total_completion_tokens", 0)
+            logger.info(
+                "LLM policy stats: calls=%s prompt_tokens=%s completion_tokens=%s",
+                getattr(self.policy, "call_count", "N/A"),
+                prompt_tokens,
+                completion_tokens,
+            )
         self.driver.close()
         return graph
+
+    def _persist_node_obs(self, node_id: int, obs, graph: ReplayGraph) -> None:
+        """
+        Save node-level artifacts (meta + html) for offline inspection.
+        """
+        if not self.node_output_dir:
+            return
+        node_dir = self.node_output_dir / f"node_{node_id}"
+        try:
+            node_dir.mkdir(parents=True, exist_ok=True)
+            meta = graph.nodes[node_id]
+            meta_dict = asdict(meta)
+            if getattr(obs, "ax_nodes", None):
+                meta_dict["ax_nodes"] = obs.ax_nodes
+            (node_dir / "meta.json").write_text(
+                json.dumps(meta_dict, indent=2),
+                encoding="utf-8",
+            )
+            (node_dir / "page.html").write_text(obs.html or "", encoding="utf-8")
+        except Exception as exc:  # pragma: no cover - best effort logging
+            logger.warning("Failed to persist node %d: %s", node_id, exc)

@@ -33,7 +33,96 @@ uv run python -m outward_tree_explorer.scripts.prepare_storage_state \
 uv run outward-search --base-url "http://52.15.66.76:4399" --max-depth 2 --per-page 4
 ```
 
-The script emits a JSON graph at `outputs/outward_graph.json` by default and prints a short summary.
+By default, each run is saved under `outputs/<site>_<timestamp>/outward_graph.json` with node artifacts in `outputs/<site>_<timestamp>/node_library/`.
+
+## Usage
+- 运行探索（HTTP 驱动 + cookies，自动输出路径）：
+  ```bash
+  uv run outward-search \
+    --base-url "http://52.15.66.76:7770/" \
+    --driver http \
+    --storage-state /Users/hzy/Documents/codes/test/.auth/shopping_state.json \
+    --max-depth 2 --max-nodes 32 --per-page 5
+  ```
+  - 默认输出目录：`outputs/<host>_<timestamp>/outward_graph.json`，节点库在同级 `node_library/`，节点包含 `meta.json` 与 `page.html`。
+  - 如需运行前清理自动目录，可加 `--clean-output`（仅作用于自动路径）。
+
+- 图和节点落盘位置：
+  - 图：`outputs/outward_graph.json`（包含 root_url/nodes/edges）。
+  - 节点库：`outputs/node_library/node_<id>/meta.json` 与 `page.html`。
+
+- 切换驱动：
+  - `--driver http`：快速 GET 导航（需 `--storage-state` 以注入 cookies）。
+  - `--driver playwright`：真实点击/输入；可用 `--storage-state` 复用登录态。
+  - `--driver browsergym`：基于 BrowserGym 环境。
+
+- 使用 LLM 分类限流（减少同类元素）：
+  ```bash
+  uv run outward-search \
+    --base-url "http://52.15.66.76:7770/" \
+    --driver http \
+    --storage-state /Users/hzy/Documents/codes/test/.auth/shopping_state.json \
+    --policy category-llm \
+    --llm-model gpt-4o-mini \
+    --max-per-category 2 \
+    --per-page 6 \
+    --max-depth 3 --max-nodes 100
+  ```
+  需要设置 `OPENAI_API_KEY` 环境变量。`--policy category-llm` 会调用 OpenAI 分类并对每个语义类别截断至 `--max-per-category`，缓解同质商品/按钮重复。
+
+- 常用站点示例命令（可直接粘贴运行）：
+  - Shopping（用户站）：同上示例。
+  - Shopping Admin（后台，需要 admin cookie）：
+    ```bash
+    uv run outward-search \
+      --base-url "http://52.15.66.76:7780/admin" \
+      --driver http \
+      --storage-state /Users/hzy/Documents/codes/test/.auth/shopping_admin_state.json \
+      --policy category-llm \
+      --llm-model gpt-4o-mini \
+      --max-per-category 2 \
+      --per-page 6 \
+      --max-depth 3 --max-nodes 100
+    ```
+  - Reddit：
+    ```bash
+    uv run outward-search \
+      --base-url "http://52.15.66.76:9999" \
+      --driver http \
+      --storage-state /Users/hzy/Documents/codes/test/.auth/reddit_state.json \
+      --policy category-llm \
+      --llm-model gpt-4o-mini \
+      --max-per-category 2 \
+      --per-page 6 \
+      --max-depth 2 --max-nodes 32
+    ```
+  - GitLab：
+    ```bash
+    uv run outward-search \
+      --base-url "http://52.15.66.76:8023" \
+      --driver http \
+      --storage-state /Users/hzy/Documents/codes/test/.auth/gitlab_state.json \
+      --policy category-llm \
+      --llm-model gpt-4o-mini \
+      --max-per-category 2 \
+      --per-page 6 \
+      --max-depth 2 --max-nodes 32
+    ```
+  - 其他无需登录的站（如地图/百科），去掉 `--storage-state` 即可：
+    ```bash
+    uv run outward-search \
+      --base-url "http://52.15.66.76:3000" \
+      --driver http \
+      --policy category-llm \
+      --llm-model gpt-4o-mini \
+      --max-per-category 2 \
+      --per-page 6 \
+      --max-depth 2 --max-nodes 32
+    ```
+
+- 重要参数（主要用于调探索规模）：
+  - `--max-depth`、`--max-nodes`、`--per-page` 控制探索广度/深度。
+  - `--storage-state` 指向 Playwright storage_state JSON，用于登录 cookie 注入。
 
 ## Design Notes
 - **Dedup**: URLs normalized (strip query fragments) + DOM hash after removing scripts/styles. This avoids re-exploring templated pages or loops.

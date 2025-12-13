@@ -37,6 +37,7 @@ class Interaction:
     description: str
     target_url: Optional[str] = None
     text_hint: Optional[str] = None
+    ax_id: Optional[str] = None
     score: float = 0.0
 
 
@@ -94,6 +95,7 @@ def extract_interactions(
     html: str,
     base_url: str,
     max_candidates: int = 50,
+    ax_nodes: Optional[List[dict]] = None,
 ) -> List[Interaction]:
     """
     Find clickable and fillable elements on the page.
@@ -149,6 +151,31 @@ def extract_interactions(
                 score=_score_interaction(tag) + 0.5,
             )
         )
+
+    # match to accessibility nodes (if provided) to attach ax_id
+    def _match_ax_id(desc: str, action_type: str) -> Optional[str]:
+        if not ax_nodes:
+            return None
+        desc_norm = normalize_text(desc).lower()
+        role_whitelist = {
+            "click": {"link", "button", "menuitem", "tab", "checkbox", "radio"},
+            "type": {"textbox", "combobox", "searchbox", "spinbutton"},
+        }.get(action_type, set())
+        for node in ax_nodes:
+            name = normalize_text(node.get("name") or "").lower()
+            role = (node.get("role") or "").lower()
+            if role_whitelist and role not in role_whitelist:
+                continue
+            if name and name == desc_norm:
+                return str(node.get("id"))
+        for node in ax_nodes:
+            name = normalize_text(node.get("name") or "").lower()
+            if name and name in desc_norm:
+                return str(node.get("id"))
+        return None
+
+    for inter in interactions:
+        inter.ax_id = _match_ax_id(inter.description, inter.action_type)
 
     interactions.sort(key=lambda i: i.score, reverse=True)
     return interactions[:max_candidates]
