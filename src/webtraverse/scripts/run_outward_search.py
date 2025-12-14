@@ -7,14 +7,14 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-from outward_tree_explorer.browsergym_runner import BrowserGymRunner, HttpFetcher
-from outward_tree_explorer.playwright_driver import PlaywrightDriver
-from outward_tree_explorer.policy import CategoryLLMPolicy, HeuristicPolicy
-from outward_tree_explorer.replay_tree import ReplayTreeExplorer
+from webtraverse.browsergym_runner import BrowserGymRunner, HttpFetcher
+from webtraverse.playwright_driver import PlaywrightDriver
+from webtraverse.policy import CategoryLLMPolicy, HeuristicPolicy
+from webtraverse.replay_tree import ReplayTreeExplorer
 
 
 logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger("outward-search")
+logger = logging.getLogger("webtraverse-search")
 
 
 def build_driver(mode: str, storage_state: str | None, timeout_ms: int):

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, List
 
 logger = logging.getLogger(__name__)
 
@@ -59,33 +59,40 @@ class BrowserGymRunner:
         self.action_adapter = action_adapter
         self.storage_state_path = storage_state_path
         self.nav_timeout_ms = nav_timeout_ms
+        self._last_url: Optional[str] = None
 
     def _build_env(self, start_url: str):
-        import gymnasium as gym  # type: ignore
-        import browsergym.core  # type: ignore  # noqa: F401
-        from browsergym.core.task import OpenEndedTask
+        from browsergym.core.env import BrowserEnv  # type: ignore
+        from browsergym.core.task import AbstractBrowserTask  # type: ignore
+        from browsergym.core.action.highlevel import HighLevelActionSet  # type: ignore
 
-        # Monkeypatch OpenEndedTask.setup to use configurable navigation timeout.
-        def _patched_setup(self, page):
-            page.goto(self.start_url, timeout=self._nav_timeout_ms)
-            return self.goal, {}
+        class _StartUrlTask(AbstractBrowserTask):
+            def __init__(self, seed: int):
+                super().__init__(seed)
+                self.start_url = start_url
+                self.timeout = self._nav_timeout_ms  # type: ignore[attr-defined]
 
-        OpenEndedTask._nav_timeout_ms = self.nav_timeout_ms
-        OpenEndedTask.setup = _patched_setup
+            def setup(self, page):
+                page.goto(self.start_url, timeout=self._nav_timeout_ms)  # type: ignore[attr-defined]
+                return "", {}
 
-        task_kwargs = dict(self.env_kwargs.pop("task_kwargs", {}))
-        merged_task_kwargs = {"start_url": start_url, **task_kwargs}
+            def validate(self, page, chat_messages):
+                return 0.0, False, "", {}
+
+        _StartUrlTask._nav_timeout_ms = self.nav_timeout_ms  # type: ignore[attr-defined]
+
         merged_env_kwargs = dict(self.env_kwargs)
+        merged_env_kwargs.setdefault("use_raw_page_output", True)
+        merged_env_kwargs.setdefault("tags_to_mark", "all")
+        merged_env_kwargs.setdefault("pre_observation_delay", 0.5)
+        merged_env_kwargs.setdefault("action_mapping", HighLevelActionSet().to_python_code)
+        merged_env_kwargs.setdefault("headless", self.headless)
         if self.storage_state_path:
             ctx_kwargs = dict(merged_env_kwargs.get("pw_context_kwargs", {}))
             ctx_kwargs["storage_state"] = self.storage_state_path
             merged_env_kwargs["pw_context_kwargs"] = ctx_kwargs
-        env = gym.make(
-            "browsergym/openended",
-            headless=self.headless,
-            task_kwargs=merged_task_kwargs,
-            **merged_env_kwargs,
-        )
+
+        env = BrowserEnv(task_entrypoint=_StartUrlTask, task_kwargs={}, **merged_env_kwargs)
         return env
 
     def reset(self, start_url: str) -> Observation:
@@ -93,7 +100,9 @@ class BrowserGymRunner:
             self.close()
         self.env = self._build_env(start_url)
         obs, info = self.env.reset()
-        return self._extract_observation(obs, info, start_url)
+        observation = self._extract_observation(obs, info, start_url)
+        self._last_url = observation.url
+        return observation
 
     def restore(self, url: str, storage_state: Optional[Any] = None) -> Observation:
         """
@@ -114,8 +123,18 @@ class BrowserGymRunner:
         if done:
             logger.info("Episode finished; resetting to last URL.")
             self.env.reset()
-        current_url = info.get("page_url") or info.get("url") or ""
-        return self._extract_observation(obs, info, current_url)
+        # try to use info url; fallback to obs url or last known or target_url
+        fallback_url = (
+            info.get("page_url")
+            or info.get("url")
+            or (obs.get("url") if isinstance(obs, dict) else None)
+            or interaction.target_url
+            or self._last_url
+            or ""
+        )
+        observation = self._extract_observation(obs, info, fallback_url)
+        self._last_url = observation.url
+        return observation
 
     def close(self):
         if self.env:
@@ -128,11 +147,55 @@ class BrowserGymRunner:
     @staticmethod
     def _extract_observation(obs: Any, info: dict, fallback_url: str) -> Observation:
         html = ""
+        ax_nodes = None
         if isinstance(obs, dict):
-            html = obs.get("page_html") or obs.get("html") or ""
-        html = html or info.get("page_html") or ""
-        url = info.get("page_url") or info.get("url") or fallback_url
-        return Observation(url=url, html=html, storage_state=info.get("storage_state"))
+            page_obj = obs.get("page")
+            if page_obj is not None:
+                try:
+                    html = page_obj.content()
+                    page_url = page_obj.url
+                except Exception:
+                    html = ""
+                    page_url = None
+                try:
+                    snap = page_obj.accessibility.snapshot(root=None, interesting_only=False)
+                    # flatten to list with synthetic ids similar to Playwright driver
+                    flat = []
+                    def _walk(node, idx_iter):
+                        nid = next(idx_iter)
+                        flat.append({"id": nid, "name": node.get("name"), "role": node.get("role")})
+                        for child in node.get("children", []) or []:
+                            _walk(child, idx_iter)
+                    if snap:
+                        _walk(snap, iter(range(1_000_000)))
+                        ax_nodes = flat
+                except Exception:
+                    ax_nodes = None
+            html = html or (
+                obs.get("page_html")
+                or obs.get("html")
+                or obs.get("raw_html")
+                or obs.get("dom_snapshot")
+                or ""
+            )
+        else:
+            page_url = None
+        html = html or info.get("page_html") or info.get("raw_html") or info.get("dom_snapshot") or ""
+        url = (
+            page_url
+            or info.get("page_url")
+            or info.get("url")
+            or (obs.get("url") if isinstance(obs, dict) else None)
+            or fallback_url
+        )
+        if ax_nodes is None and isinstance(info, dict):
+            ax_nodes = (
+                info.get("accessibility_tree")
+                or info.get("ax_tree")
+                or info.get("ax_nodes")
+                or info.get("obs_nodes_info")
+            )
+        return Observation(url=url, html=html, ax_nodes=ax_nodes, storage_state=info.get("storage_state"))
 
 
 class HttpFetcher:

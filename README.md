@@ -1,4 +1,4 @@
-# Outward Tree Explorer
+# WebTraverse (Outward Tree Explorer)
 
 Base-URL-only outward tree search that builds a replay-oriented graph of clickable and fillable elements on HTML pages. It is designed to run with BrowserGym's free exploration task (or any Playwright-backed driver) and keeps the environment isolated via `uv`.
 
@@ -10,7 +10,7 @@ Base-URL-only outward tree search that builds a replay-oriented graph of clickab
 
 ## Quickstart
 ```bash
-cd /Users/hzy/Documents/codes/agent/outward_tree_explorer
+cd /Users/hzy/Documents/codes/agent/WebTraverse
 
 # 1) create an isolated env
 uv venv .venv
@@ -24,13 +24,13 @@ uv pip install browsergym-core "gymnasium>=0.29" "playwright>=1.44"
 playwright install chromium  # if not already installed
 
 # 4) (optional) generate storage_state with WebArena auto-login
-uv run python -m outward_tree_explorer.scripts.prepare_storage_state \
+uv run python -m webtraverse.scripts.prepare_storage_state \
   --site shopping_admin \
   --output auth/shopping_admin_state.json \
   --export /Users/hzy/Documents/codes/export.sh
 
 # 5) run a bounded outward search
-uv run outward-search --base-url "http://52.15.66.76:4399" --max-depth 2 --per-page 4
+uv run webtraverse-search --base-url "http://52.15.66.76:4399" --max-depth 2 --per-page 4
 ```
 
 By default, each run is saved under `outputs/<site>_<timestamp>/outward_graph.json` with node artifacts in `outputs/<site>_<timestamp>/node_library/`.
@@ -38,7 +38,7 @@ By default, each run is saved under `outputs/<site>_<timestamp>/outward_graph.js
 ## Usage
 - 运行探索（HTTP 驱动 + cookies，自动输出路径）：
   ```bash
-  uv run outward-search \
+  uv run webtraverse-search \
     --base-url "http://52.15.66.76:7770/" \
     --driver http \
     --storage-state /Users/hzy/Documents/codes/test/.auth/shopping_state.json \
@@ -58,7 +58,7 @@ By default, each run is saved under `outputs/<site>_<timestamp>/outward_graph.js
 
 - 使用 LLM 分类限流（减少同类元素）：
   ```bash
-  uv run outward-search \
+  uv run webtraverse-search \
     --base-url "http://52.15.66.76:7770/" \
     --driver http \
     --storage-state /Users/hzy/Documents/codes/test/.auth/shopping_state.json \
@@ -74,7 +74,7 @@ By default, each run is saved under `outputs/<site>_<timestamp>/outward_graph.js
   - Shopping（用户站）：同上示例。
   - Shopping Admin（后台，需要 admin cookie）：
     ```bash
-    uv run outward-search \
+    uv run webtraverse-search \
       --base-url "http://52.15.66.76:7780/admin" \
       --driver http \
       --storage-state /Users/hzy/Documents/codes/test/.auth/shopping_admin_state.json \
@@ -86,7 +86,7 @@ By default, each run is saved under `outputs/<site>_<timestamp>/outward_graph.js
     ```
   - Reddit：
     ```bash
-    uv run outward-search \
+    uv run webtraverse-search \
       --base-url "http://52.15.66.76:9999" \
       --driver http \
       --storage-state /Users/hzy/Documents/codes/test/.auth/reddit_state.json \
@@ -98,7 +98,7 @@ By default, each run is saved under `outputs/<site>_<timestamp>/outward_graph.js
     ```
   - GitLab：
     ```bash
-    uv run outward-search \
+    uv run webtraverse-search \
       --base-url "http://52.15.66.76:8023" \
       --driver http \
       --storage-state /Users/hzy/Documents/codes/test/.auth/gitlab_state.json \
@@ -110,7 +110,7 @@ By default, each run is saved under `outputs/<site>_<timestamp>/outward_graph.js
     ```
   - 其他无需登录的站（如地图/百科），去掉 `--storage-state` 即可：
     ```bash
-    uv run outward-search \
+    uv run webtraverse-search \
       --base-url "http://52.15.66.76:3000" \
       --driver http \
       --policy category-llm \
@@ -130,11 +130,11 @@ By default, each run is saved under `outputs/<site>_<timestamp>/outward_graph.js
 - **Tree policy**: frontier-based BFS with caps on depth, total nodes, and per-page actions. Optional LLM hook can rank actions using the surrounding text and visible labels.
 - **Model API hook**: `LLMPolicy` accepts a callable so you can plug in your preferred API (OpenAI, vLLM, etc.). No network calls are hardcoded.
 - **Browser driver**: `BrowserGymRunner` wraps the open-ended task; `PlaywrightLikeDriver` ABC can be implemented with other drivers if needed.
-- **Auth/Proxies**: Both drivers can reuse Playwright `storage_state` (BrowserGym via `pw_context_kwargs`, HTTP via cookie injection); `httpx[socks]` installed by default for proxy-friendly requests. Use `python -m outward_tree_explorer.scripts.prepare_storage_state` to auto-login via WebArenaInstance and save cookies.
+- **Auth/Proxies**: Both drivers can reuse Playwright `storage_state` (BrowserGym via `pw_context_kwargs`, HTTP via cookie injection); `httpx[socks]` installed by default for proxy-friendly requests. Use `python -m webtraverse.scripts.prepare_storage_state` to auto-login via WebArenaInstance and save cookies.
 
 ## Layout
 - `pyproject.toml` — uv-managed isolated project definition.
-- `src/outward_tree_explorer/` — core library (graph builder, dedup, click extraction, policy, runner).
+- `src/webtraverse/` — core library (graph builder, dedup, click extraction, policy, runner).
 - `scripts/run_outward_search.py` — CLI entry to launch a crawl from a base URL.
 
 ## Notes on limits

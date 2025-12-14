@@ -6,8 +6,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.append(str(ROOT / "src"))
 
-from outward_tree_explorer.policy import CategoryLLMPolicy  # noqa: E402
-from outward_tree_explorer.elements import Interaction  # noqa: E402
+from webtraverse.policy import CategoryLLMPolicy  # noqa: E402
+from webtraverse.elements import Interaction  # noqa: E402
 
 
 class _DummyMessage:

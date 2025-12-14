@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -21,10 +22,12 @@ class PlaywrightDriver:
         headless: bool = True,
         storage_state: Optional[str] = None,
         timeout_ms: int = 30000,
+        nav_retries: int = 3,
     ):
         self.headless = headless
         self.storage_state = storage_state
         self.timeout_ms = timeout_ms
+        self.nav_retries = nav_retries
         self._pw = None
         self._browser = None
         self._context = None
@@ -41,12 +44,12 @@ class PlaywrightDriver:
 
     def reset(self, start_url: str) -> Observation:
         self._ensure_started()
-        self._page.goto(start_url, wait_until="load")
+        self._navigate(start_url)
         return Observation(url=self._page.url, html=self._page.content(), ax_nodes=self._ax_snapshot(), storage_state=None)
 
     def restore(self, url: str, storage_state: Optional[Any] = None) -> Observation:
         self._ensure_started()
-        self._page.goto(url, wait_until="load")
+        self._navigate(url)
         return Observation(url=self._page.url, html=self._page.content(), ax_nodes=self._ax_snapshot(), storage_state=None)
 
     def act(self, interaction, text_value: Optional[str] = None) -> Observation:
@@ -55,7 +58,7 @@ class PlaywrightDriver:
             # Prefer explicit navigation when a target_url is known to avoid JS handlers that redirect back.
             if interaction.target_url:
                 logger.info("Navigating directly to %s", interaction.target_url)
-                self._page.goto(interaction.target_url, wait_until="load", timeout=self.timeout_ms)
+                self._navigate(interaction.target_url)
             elif interaction.action_type == "click":
                 logger.info("Clicking %s", interaction.selector)
                 self._page.click(interaction.selector, timeout=self.timeout_ms)
@@ -79,6 +82,22 @@ class PlaywrightDriver:
             self._context = None
             self._page = None
             self._pw = None
+
+    def _navigate(self, url: str) -> None:
+        """
+        Navigate with retries and extended timeout to handle slow pages / flakiness.
+        """
+        last_err = None
+        for attempt in range(1, self.nav_retries + 1):
+            try:
+                self._page.goto(url, wait_until="load", timeout=self.timeout_ms * 2)
+                return
+            except Exception as exc:
+                last_err = exc
+                logger.warning("Navigation attempt %d/%d to %s failed: %s", attempt, self.nav_retries, url, exc)
+                time.sleep(1.0)
+        if last_err:
+            raise last_err
 
     def _ax_snapshot(self) -> Optional[list]:
         try:
