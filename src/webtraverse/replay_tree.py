@@ -92,6 +92,7 @@ class ReplayTreeExplorer:
         driver,
         policy,
         deduper: Optional[Deduper] = None,
+        dedup_mode: str = "dom",
         max_depth: int = 2,
         max_nodes: int = 64,
         per_page: int = 6,
@@ -99,7 +100,7 @@ class ReplayTreeExplorer:
     ):
         self.driver = driver
         self.policy = policy
-        self.deduper = deduper or Deduper()
+        self.deduper = deduper or Deduper(dedup_mode=dedup_mode)
         self.max_depth = max_depth
         self.max_nodes = max_nodes
         self.per_page = per_page

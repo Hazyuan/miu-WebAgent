@@ -13,6 +13,7 @@ dependencies = [
 
 [project.scripts]
 webtraverse-search = "webtraverse.scripts.run_outward_search:main"
+outward-search = "webtraverse.scripts.run_outward_search:main"
 
 [project.optional-dependencies]
 # Use this extra to enable BrowserGym-powered crawling.

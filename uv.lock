@@ -2086,40 +2086,6 @@ wheels = [
 ]
 
 [[package]]
-name = "outward-tree-explorer"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "beautifulsoup4" },
-    { name = "browsergym" },
-    { name = "httpx", extra = ["socks"] },
-    { name = "playwright" },
-    { name = "tqdm" },
-]
-
-[package.optional-dependencies]
-browsergym = [
-    { name = "browsergym-core" },
-    { name = "browsergym-webarena" },
-    { name = "gymnasium" },
-    { name = "playwright" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "beautifulsoup4", specifier = ">=4.12" },
-    { name = "browsergym", editable = "../BrowserGym/browsergym" },
-    { name = "browsergym-core", marker = "extra == 'browsergym'", specifier = ">=0.9.0" },
-    { name = "browsergym-webarena", marker = "extra == 'browsergym'" },
-    { name = "gymnasium", marker = "extra == 'browsergym'", specifier = ">=0.29" },
-    { name = "httpx", extras = ["socks"], specifier = ">=0.27" },
-    { name = "playwright", specifier = ">=1.44.0" },
-    { name = "playwright", marker = "extra == 'browsergym'", specifier = ">=1.44" },
-    { name = "tqdm", specifier = ">=4.66" },
-]
-provides-extras = ["browsergym"]
-
-[[package]]
 name = "packaging"
 version = "25.0"
 source = { registry = "https://pypi.org/simple" }
@@ -3802,6 +3768,40 @@ sdist = { url = "https://files.pythonhosted.org/packages/1d/c1/5ebe2c84ca123b0e8
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e0/ee/83fe48c6e4e5cc9ecdfa044ca0c3e6a515a9ccb28924234daa869d43786d/weblinx_browsergym-0.0.3-py3-none-any.whl", hash = "sha256:02b5a40cec543b0b2558a0c891fcb1cd7af929cfec26929b2da3078526d47adf", size = 11394, upload-time = "2025-04-25T19:08:20.385Z" },
 ]
+
+[[package]]
+name = "webtraverse"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "beautifulsoup4" },
+    { name = "browsergym" },
+    { name = "httpx", extra = ["socks"] },
+    { name = "playwright" },
+    { name = "tqdm" },
+]
+
+[package.optional-dependencies]
+browsergym = [
+    { name = "browsergym-core" },
+    { name = "browsergym-webarena" },
+    { name = "gymnasium" },
+    { name = "playwright" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "beautifulsoup4", specifier = ">=4.12" },
+    { name = "browsergym", editable = "../BrowserGym/browsergym" },
+    { name = "browsergym-core", marker = "extra == 'browsergym'", specifier = ">=0.9.0" },
+    { name = "browsergym-webarena", marker = "extra == 'browsergym'" },
+    { name = "gymnasium", marker = "extra == 'browsergym'", specifier = ">=0.29" },
+    { name = "httpx", extras = ["socks"], specifier = ">=0.27" },
+    { name = "playwright", specifier = ">=1.44.0" },
+    { name = "playwright", marker = "extra == 'browsergym'", specifier = ">=1.44" },
+    { name = "tqdm", specifier = ">=4.66" },
+]
+provides-extras = ["browsergym"]
 
 [[package]]
 name = "werkzeug"

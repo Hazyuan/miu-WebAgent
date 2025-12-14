@@ -42,7 +42,8 @@ By default, each run is saved under `outputs/<site>_<timestamp>/outward_graph.js
     --base-url "http://52.15.66.76:7770/" \
     --driver http \
     --storage-state /Users/hzy/Documents/codes/test/.auth/shopping_state.json \
-    --max-depth 2 --max-nodes 32 --per-page 5
+    --max-depth 2 --max-nodes 32 --per-page 5 \
+    --dedup-mode both
   ```
   - 默认输出目录：`outputs/<host>_<timestamp>/outward_graph.json`，节点库在同级 `node_library/`，节点包含 `meta.json` 与 `page.html`。
   - 如需运行前清理自动目录，可加 `--clean-output`（仅作用于自动路径）。
@@ -66,7 +67,8 @@ By default, each run is saved under `outputs/<site>_<timestamp>/outward_graph.js
     --llm-model gpt-4o-mini \
     --max-per-category 2 \
     --per-page 6 \
-    --max-depth 3 --max-nodes 100
+    --max-depth 3 --max-nodes 100 \
+    --dedup-mode both
   ```
   需要设置 `OPENAI_API_KEY` 环境变量。`--policy category-llm` 会调用 OpenAI 分类并对每个语义类别截断至 `--max-per-category`，缓解同质商品/按钮重复。
 
@@ -123,6 +125,7 @@ By default, each run is saved under `outputs/<site>_<timestamp>/outward_graph.js
 - 重要参数（主要用于调探索规模）：
   - `--max-depth`、`--max-nodes`、`--per-page` 控制探索广度/深度。
   - `--storage-state` 指向 Playwright storage_state JSON，用于登录 cookie 注入。
+  - `--dedup-mode` 选择去重策略：`dom`（默认，仅 DOM 指纹）、`url`、`both`（两者任一重复即跳过）。
 
 ## Design Notes
 - **Dedup**: URLs normalized (strip query fragments) + DOM hash after removing scripts/styles. This avoids re-exploring templated pages or loops.

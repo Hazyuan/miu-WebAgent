@@ -13,7 +13,34 @@ from webtraverse.policy import CategoryLLMPolicy, HeuristicPolicy
 from webtraverse.replay_tree import ReplayTreeExplorer
 
 
-logging.basicConfig(level=logging.INFO)
+class _ColorFormatter(logging.Formatter):
+    COLORS = {
+        "DEBUG": "\033[36m",
+        "INFO": "\033[32m",
+        "WARNING": "\033[33m",
+        "ERROR": "\033[31m",
+        "CRITICAL": "\033[41m",
+    }
+    RESET = "\033[0m"
+
+    def format(self, record: logging.LogRecord) -> str:
+        msg = super().format(record)
+        color = self.COLORS.get(record.levelname, "")
+        reset = self.RESET if color else ""
+        return f"{color}{msg}{reset}"
+
+
+def _setup_logging():
+    handler = logging.StreamHandler()
+    formatter = _ColorFormatter("[%(levelname)s] %(name)s: %(message)s")
+    handler.setFormatter(formatter)
+    root = logging.getLogger()
+    root.handlers.clear()
+    root.addHandler(handler)
+    root.setLevel(logging.INFO)
+
+
+_setup_logging()
 logger = logging.getLogger("webtraverse-search")
 
 
@@ -51,6 +78,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--llm-model", default="gpt-4o-mini", help="OpenAI model name for category LLM policy.")
     parser.add_argument("--max-per-category", type=int, default=2, help="category-llm: max items per semantic category.")
+    parser.add_argument("--dedup-mode", default="dom", choices=["dom", "url", "both"], help="Deduplication strategy: dom hash, url, or both.")
     return parser.parse_args()
 
 
@@ -78,6 +106,7 @@ def main():
     explorer = ReplayTreeExplorer(
         driver=driver,
         policy=policy,
+        dedup_mode=args.dedup_mode,
         max_depth=args.max_depth,
         max_nodes=args.max_nodes,
         per_page=args.per_page,

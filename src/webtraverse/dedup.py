@@ -18,8 +18,13 @@ def canonicalize_url(url: str) -> str:
 class Deduper:
     """
     Tracks visited URLs and DOM hashes to prevent re-exploring the same states.
+    dedup_mode:
+      - "dom": only DOM hash (default)
+      - "url": only canonical URL
+      - "both": skip if either URL or DOM hash seen
     """
 
+    dedup_mode: str = "dom"
     seen_urls: Set[str] = field(default_factory=set)
     seen_dom_hashes: Set[str] = field(default_factory=set)
     url_to_dom: Dict[str, str] = field(default_factory=dict)
@@ -31,5 +36,10 @@ class Deduper:
         self.url_to_dom[canon] = dom_hash
 
     def should_skip(self, url: str, dom_hash: str) -> bool:
-        # Dedup primarily on DOM hash so same URL with different content can still be explored.
+        canon = canonicalize_url(url)
+        if self.dedup_mode == "url":
+            return canon in self.seen_urls
+        if self.dedup_mode == "both":
+            return dom_hash in self.seen_dom_hashes or canon in self.seen_urls
+        # default: dom
         return dom_hash in self.seen_dom_hashes

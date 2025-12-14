@@ -1,1 +1,6 @@
 outputs/
+__pycache__/
+*.pyc
+.venv/
+.uv_cache/
+legacy/
