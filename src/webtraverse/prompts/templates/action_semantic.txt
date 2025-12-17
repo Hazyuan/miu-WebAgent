@@ -1,0 +1,17 @@
+You are annotating actions to build a high-quality web-browsing dataset. For ONE action, write a precise intent sentence that explains what the action will do.
+
+Inputs (filled at runtime):
+- current_url: {{current_url}}
+- action_template: {{action_template}}      # e.g., click('123'), fill('45',"text")
+- element_text: {{element_text}}            # visible label/text for the target element
+- target_url: {{target_url}}                # if navigation target is known
+- axtree_excerpt: {{axtree}}                # optional accessibility context
+
+What to produce:
+- JSON only: {"semantic": "..."} with ONE deterministic sentence.
+
+Guidelines:
+- Use action_template + element_text; never reply “no action”.
+- Navigation: state the destination/section (use target_url if given, else infer from element_text).
+- Filling: name the field (element_text) and the value if present in the template.
+- If context is sparse, still give the best specific intent implied by the label/template.

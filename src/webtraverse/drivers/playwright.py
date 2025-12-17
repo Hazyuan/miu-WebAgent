@@ -2,12 +2,11 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
 from typing import Any, Optional
 
 from playwright.sync_api import sync_playwright
 
-from .browsergym_runner import Observation
+from ..core import Observation, format_ax_tree
 
 logger = logging.getLogger(__name__)
 
@@ -45,18 +44,32 @@ class PlaywrightDriver:
     def reset(self, start_url: str) -> Observation:
         self._ensure_started()
         self._navigate(start_url)
-        return Observation(url=self._page.url, html=self._page.content(), ax_nodes=self._ax_snapshot(), storage_state=None)
+        ax_nodes, ax_text = self._ax_snapshot()
+        return Observation.build(
+            url=self._page.url,
+            html=self._page.content(),
+            ax_nodes=ax_nodes,
+            ax_tree_text=ax_text,
+            storage_state=None,
+        )
 
     def restore(self, url: str, storage_state: Optional[Any] = None) -> Observation:
         self._ensure_started()
         self._navigate(url)
-        return Observation(url=self._page.url, html=self._page.content(), ax_nodes=self._ax_snapshot(), storage_state=None)
+        ax_nodes, ax_text = self._ax_snapshot()
+        return Observation.build(
+            url=self._page.url,
+            html=self._page.content(),
+            ax_nodes=ax_nodes,
+            ax_tree_text=ax_text,
+            storage_state=None,
+        )
 
     def act(self, interaction, text_value: Optional[str] = None) -> Observation:
         self._ensure_started()
         try:
             # Prefer explicit navigation when a target_url is known to avoid JS handlers that redirect back.
-            if interaction.target_url:
+            if getattr(interaction, "target_url", None):
                 logger.info("Navigating directly to %s", interaction.target_url)
                 self._navigate(interaction.target_url)
             elif interaction.action_type == "click":
@@ -68,8 +81,15 @@ class PlaywrightDriver:
             else:
                 logger.warning("Unknown action_type %s, skipping", interaction.action_type)
         except Exception as exc:
-            logger.warning("Playwright action failed (%s): %s", interaction.description, exc)
-        return Observation(url=self._page.url, html=self._page.content(), ax_nodes=self._ax_snapshot(), storage_state=None)
+            logger.warning("Playwright action failed (%s): %s", getattr(interaction, "description", ""), exc)
+        ax_nodes, ax_text = self._ax_snapshot()
+        return Observation.build(
+            url=self._page.url,
+            html=self._page.content(),
+            ax_nodes=ax_nodes,
+            ax_tree_text=ax_text,
+            storage_state=None,
+        )
 
     def close(self):
         try:
@@ -99,17 +119,24 @@ class PlaywrightDriver:
         if last_err:
             raise last_err
 
-    def _ax_snapshot(self) -> Optional[list]:
+    def _ax_snapshot(self) -> tuple[Optional[list], Optional[str]]:
+        """
+        Capture a lightweight AXTree similar to SynthAgent: assign deterministic ids,
+        keep role/name, and render a text tree for LLM input.
+        """
         try:
-            snap = self._page.accessibility.snapshot(root=None, interesting_only=False)
+            snap = self._page.accessibility.snapshot(root=None, interesting_only=True)
             flat = []
+
             def _walk(node, idx_iter):
                 nid = next(idx_iter)
                 flat.append({"id": nid, "name": node.get("name"), "role": node.get("role")})
                 for child in node.get("children", []) or []:
                     _walk(child, idx_iter)
+
             _walk(snap or {}, iter(range(1_000_000)))
-            return flat
+            text = format_ax_tree(flat)
+            return flat, text
         except Exception as exc:  # pragma: no cover - best effort
             logger.debug("accessibility snapshot failed: %s", exc)
-            return None
+            return None, None

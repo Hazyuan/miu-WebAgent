@@ -56,6 +56,7 @@ By default, each run is saved under `outputs/<site>_<timestamp>/outward_graph.js
   - `--driver http`：快速 GET 导航（需 `--storage-state` 以注入 cookies）。
   - `--driver playwright`：真实点击/输入；可用 `--storage-state` 复用登录态。
   - `--driver browsergym`：基于 BrowserGym 环境。
+  - `--driver scriptenv`：基于 SynthAgent 的 ScriptBrowserEnv，返回更丰富的 AXTree（包含 union_bound 等）。
 
 - 使用 LLM 分类限流（减少同类元素）：
   ```bash
@@ -137,8 +138,14 @@ By default, each run is saved under `outputs/<site>_<timestamp>/outward_graph.js
 
 ## Layout
 - `pyproject.toml` — uv-managed isolated project definition.
-- `src/webtraverse/` — core library (graph builder, dedup, click extraction, policy, runner).
-- `scripts/run_outward_search.py` — CLI entry to launch a crawl from a base URL.
+- `src/webtraverse/core/` — shared primitives (observation, dedup, fingerprint, selectors, graph).
+- `src/webtraverse/drivers/` — BrowserGym/Playwright/HTTP drivers that emit normalized observations.
+- `src/webtraverse/extractors/` — DOM & WebArena action extraction (`Interaction`).
+- `src/webtraverse/policy/` — heuristic + LLM-based ranking policies.
+- `src/webtraverse/pipeline/` — explorer loop and annotation pipeline.
+- `src/webtraverse/io/` — persistence helpers for node artifacts.
+- `src/webtraverse/cli/` — CLI entrypoints (e.g., `cli/search.py`); legacy `scripts/run_outward_search.py` shims to this.
+- `src/webtraverse/prompts/templates/` — prompt templates for QA/action semantics/task synthesis; override via `PromptManager`.
 
 ## Notes on limits
 - The search is purposely budgeted; increase `--max-nodes`, `--max-depth`, or `--per-page` for wider coverage.

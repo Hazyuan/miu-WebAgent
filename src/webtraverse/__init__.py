@@ -8,13 +8,15 @@ This package exposes:
 - ReplayTreeExplorer: orchestration loop that builds the replay graph.
 """
 
-from .replay_tree import ReplayGraph, ReplayTreeExplorer
-from .browsergym_runner import BrowserGymRunner, Observation
-from .elements import extract_interactions, Interaction
-from .policy import LLMPolicy, HeuristicPolicy
+from .core import Observation, ReplayGraph, GraphNode, fingerprint_dom
+from .drivers import BrowserGymRunner
+from .extractors import extract_interactions, Interaction
+from .policy import LLMPolicy, HeuristicPolicy, CategoryLLMPolicy
+from .pipeline import ReplayTreeExplorer
 
 __all__ = [
     "ReplayGraph",
+    "GraphNode",
     "ReplayTreeExplorer",
     "BrowserGymRunner",
     "Observation",
@@ -22,4 +24,6 @@ __all__ = [
     "Interaction",
     "LLMPolicy",
     "HeuristicPolicy",
+    "CategoryLLMPolicy",
+    "fingerprint_dom",
 ]

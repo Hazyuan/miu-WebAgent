@@ -1,0 +1,14 @@
+You are collecting on-page QA to train a better web browser agent. Generate concise QAs strictly answerable from THIS page (AXTree/DOM only).
+
+Inputs:
+- url: {{url}}
+- axtree: {{axtree}}
+- dom_excerpt: {{dom}}
+
+What to produce:
+- JSON only: {"qa": [{"q": "...", "a": "..."}]}
+
+Guidelines (be specific, no speculation):
+- Produce 4–8 QA pairs with short factual answers.
+- Vary coverage: visible labels/text, attributes/values, counts, statuses, key entities, user/session info.
+- Do not include actions/navigation; do not invent unseen data; avoid bid IDs in wording.

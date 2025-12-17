@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field, asdict
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+
+@dataclass
+class GraphNode:
+    node_id: int
+    url: str
+    dom_hash: str
+    depth: int
+    parent_id: Optional[int] = None
+    action_from_parent: Optional[str] = None
+    storage_state: Optional[Any] = None
+    trace: List[str] = field(default_factory=list)
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+
+class ReplayGraph:
+    def __init__(self, root_url: str):
+        self.root_url = root_url
+        self.nodes: Dict[int, GraphNode] = {}
+        self.edges: List[Dict[str, Any]] = []
+        self._next_id = 0
+
+    def add_node(
+        self,
+        url: str,
+        dom_hash: str,
+        depth: int,
+        parent_id: Optional[int],
+        action_from_parent: Optional[str],
+        storage_state: Optional[Any],
+        trace: List[str],
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> int:
+        node_id = self._next_id
+        self._next_id += 1
+        node = GraphNode(
+            node_id=node_id,
+            url=url,
+            dom_hash=dom_hash,
+            depth=depth,
+            parent_id=parent_id,
+            action_from_parent=action_from_parent,
+            storage_state=storage_state,
+            trace=trace,
+            metadata=metadata or {},
+        )
+        self.nodes[node_id] = node
+        if parent_id is not None:
+            self.edges.append(
+                {
+                    "from": parent_id,
+                    "to": node_id,
+                    "action": action_from_parent,
+                }
+            )
+        return node_id
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "root_url": self.root_url,
+            "nodes": [asdict(n) for n in self.nodes.values()],
+            "edges": self.edges,
+        }
+
+    def save(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(self.to_dict(), f, indent=2)

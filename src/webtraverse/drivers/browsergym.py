@@ -1,36 +1,29 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
-from typing import Any, Callable, Optional, List
+from typing import Any, Callable, Optional
+
+from ..core import Observation, format_ax_tree
 
 logger = logging.getLogger(__name__)
-
-
-@dataclass
-class Observation:
-    url: str
-    html: str
-    ax_nodes: Optional[List[dict]] = None
-    storage_state: Optional[Any] = None
 
 
 def default_action_adapter(interaction, text_value: Optional[str] = None) -> dict:
     """
     Convert an Interaction into a BrowserGym-compatible action.
-    This follows the openended task schema: see BrowserGym docs if you need to adapt.
+    If ax_id/bid is available, emit a HighLevelActionSet string (click('id'), fill('id',"text")).
+    Otherwise fall back to dict schema.
     """
+    bid = getattr(interaction, "ax_id", None)
     if interaction.action_type == "click":
-        return {
-            "action": "click",
-            "selector": interaction.selector,
-        }
+        if bid:
+            return f"click('{bid}')"
+        return {"action": "click", "selector": interaction.selector}
     if interaction.action_type == "type":
-        return {
-            "action": "fill",
-            "selector": interaction.selector,
-            "text": text_value or interaction.text_hint or "",
-        }
+        text = text_value or interaction.text_hint or ""
+        if bid:
+            return f"fill('{bid}', \"{text}\")"
+        return {"action": "fill", "selector": interaction.selector, "text": text}
     if interaction.action_type == "navigate":
         return {
             "action": "navigate",
@@ -82,7 +75,7 @@ class BrowserGymRunner:
         _StartUrlTask._nav_timeout_ms = self.nav_timeout_ms  # type: ignore[attr-defined]
 
         merged_env_kwargs = dict(self.env_kwargs)
-        merged_env_kwargs.setdefault("use_raw_page_output", True)
+        merged_env_kwargs.setdefault("use_raw_page_output", False)
         merged_env_kwargs.setdefault("tags_to_mark", "all")
         merged_env_kwargs.setdefault("pre_observation_delay", 0.5)
         merged_env_kwargs.setdefault("action_mapping", HighLevelActionSet().to_python_code)
@@ -123,12 +116,14 @@ class BrowserGymRunner:
         if done:
             logger.info("Episode finished; resetting to last URL.")
             self.env.reset()
+        if isinstance(info, dict) and info.get("last_action_error"):
+            logger.warning("Last action error: %s", info.get("last_action_error"))
         # try to use info url; fallback to obs url or last known or target_url
         fallback_url = (
             info.get("page_url")
             or info.get("url")
             or (obs.get("url") if isinstance(obs, dict) else None)
-            or interaction.target_url
+            or getattr(interaction, "target_url", None)
             or self._last_url
             or ""
         )
@@ -148,6 +143,10 @@ class BrowserGymRunner:
     def _extract_observation(obs: Any, info: dict, fallback_url: str) -> Observation:
         html = ""
         ax_nodes = None
+        ax_tree_text = None
+        axtree_object = None
+        extra_props = None
+        page_url = None
         if isinstance(obs, dict):
             page_obj = obs.get("page")
             if page_obj is not None:
@@ -156,19 +155,21 @@ class BrowserGymRunner:
                     page_url = page_obj.url
                 except Exception:
                     html = ""
-                    page_url = None
                 try:
                     snap = page_obj.accessibility.snapshot(root=None, interesting_only=False)
                     # flatten to list with synthetic ids similar to Playwright driver
                     flat = []
+
                     def _walk(node, idx_iter):
                         nid = next(idx_iter)
                         flat.append({"id": nid, "name": node.get("name"), "role": node.get("role")})
                         for child in node.get("children", []) or []:
                             _walk(child, idx_iter)
+
                     if snap:
                         _walk(snap, iter(range(1_000_000)))
                         ax_nodes = flat
+                        ax_tree_text = format_ax_tree(flat)
                 except Exception:
                     ax_nodes = None
             html = html or (
@@ -178,8 +179,9 @@ class BrowserGymRunner:
                 or obs.get("dom_snapshot")
                 or ""
             )
-        else:
-            page_url = None
+        if isinstance(obs, dict):
+            axtree_object = obs.get("axtree_object")
+            extra_props = obs.get("extra_element_properties")
         html = html or info.get("page_html") or info.get("raw_html") or info.get("dom_snapshot") or ""
         url = (
             page_url
@@ -195,57 +197,18 @@ class BrowserGymRunner:
                 or info.get("ax_nodes")
                 or info.get("obs_nodes_info")
             )
-        return Observation(url=url, html=html, ax_nodes=ax_nodes, storage_state=info.get("storage_state"))
-
-
-class HttpFetcher:
-    """
-    Lightweight driver that uses HTTP GET requests to navigate between pages.
-    Useful for fast graph building when full BrowserGym is unavailable.
-    """
-
-    def __init__(self, timeout: float = 10.0, storage_state: Optional[str] = None):
-        import httpx  # lazy import
-
-        self.client = httpx.Client(follow_redirects=True, timeout=timeout)
-        if storage_state:
-            self._load_storage_state(storage_state)
-        self.current_url: Optional[str] = None
-
-    def reset(self, start_url: str) -> Observation:
-        return self._fetch(start_url)
-
-    def restore(self, url: str, storage_state: Optional[Any] = None) -> Observation:
-        return self._fetch(url)
-
-    def act(self, interaction, text_value: Optional[str] = None) -> Observation:
-        target = interaction.target_url or self.current_url
-        if not target:
-            raise ValueError("Interaction missing target_url for HTTP navigation")
-        return self._fetch(target)
-
-    def close(self):
-        self.client.close()
-
-    def _fetch(self, url: str) -> Observation:
-        resp = self.client.get(url)
-        self.current_url = str(resp.url)
-        return Observation(url=str(resp.url), html=resp.text)
-
-    def _load_storage_state(self, path: str) -> None:
-        """
-        Load Playwright storage_state cookies into the HTTP client.
-        """
-        import json
-
-        with open(path, "r", encoding="utf-8") as f:
-            state = json.load(f)
-        cookies = state.get("cookies", [])
-        for cookie in cookies:
-            domain = cookie.get("domain", "").lstrip(".")
-            self.client.cookies.set(
-                cookie.get("name", ""),
-                cookie.get("value", ""),
-                domain=domain or None,
-                path=cookie.get("path", "/"),
-            )
+        if ax_tree_text is None and ax_nodes:
+            ax_tree_text = format_ax_tree(ax_nodes)
+        if axtree_object is None and isinstance(info, dict):
+            axtree_object = info.get("axtree_object")
+        if extra_props is None and isinstance(info, dict):
+            extra_props = info.get("extra_element_properties")
+        return Observation.build(
+            url=url,
+            html=html,
+            ax_nodes=ax_nodes,
+            ax_tree_text=ax_tree_text,
+            extra_props=extra_props,
+            axtree_object=axtree_object,
+            storage_state=info.get("storage_state") if isinstance(info, dict) else None,
+        )
