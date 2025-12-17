@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import List
 
 
@@ -18,3 +19,20 @@ def format_ax_tree(nodes: List[dict], max_lines: int | None = None) -> str:
             continue
         lines.append(f"[{n.get('id')}] {n.get('role')} '{name}'")
     return "\n".join(lines)
+
+
+def strip_bbox_from_ax_tree(text: str) -> str:
+    """
+    Remove bbox annotations from AXTree text (keep node ids for actions).
+    """
+    return re.sub(r"\s*bbox=\[[^\]]*\]", "", text or "")
+
+
+def normalize_axtree_for_hash(text: str) -> str:
+    """
+    Normalize AXTree text for hashing by removing volatile ids/bbox.
+    """
+    cleaned = strip_bbox_from_ax_tree(text or "")
+    # Drop per-run node ids like "[1234]" while keeping indentation.
+    cleaned = re.sub(r"(?m)^(\s*)\[\d+\]\s+", r"\1", cleaned)
+    return cleaned

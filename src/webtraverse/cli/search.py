@@ -46,7 +46,7 @@ logger = logging.getLogger("webtraverse-search")
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Outward tree search replay graph builder.")
-    parser.add_argument("--base-url", required=True, help="Starting URL (e.g., http://52.15.66.76:4399)")
+    parser.add_argument("--base-url", required=False, help="Starting URL (e.g., http://52.15.66.76:4399)")
     parser.add_argument(
         "--driver",
         default="http",
@@ -64,12 +64,24 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--policy",
         default="heuristic",
-        choices=["heuristic", "category-llm"],
+        choices=["heuristic", "category-llm", "llm_action"],
         help="Exploration policy. 'category-llm' uses OpenAI to分类并限量采样，减少同质元素。",
+    )
+    parser.add_argument("--config", default=None, help="YAML config for staged runs.")
+    parser.add_argument(
+        "--set",
+        action="append",
+        default=[],
+        help="Override YAML values (repeatable), e.g. --set run.output_root=outputs",
     )
     parser.add_argument("--llm-model", default="gpt-4o-mini", help="OpenAI model name for category LLM policy.")
     parser.add_argument("--max-per-category", type=int, default=2, help="category-llm: max items per semantic category.")
-    parser.add_argument("--dedup-mode", default="dom", choices=["dom", "url", "both"], help="Deduplication strategy: dom hash, url, or both.")
+    parser.add_argument(
+        "--dedup-mode",
+        default="dom",
+        choices=["dom", "url", "both", "axtree"],
+        help="Deduplication strategy: dom hash, url, both, or axtree.",
+    )
     parser.add_argument("--annotate", action="store_true", help="Enable annotation (QA + action semantics) using prompts.")
     parser.add_argument("--prompts-dir", default="src/webtraverse/prompts/templates", help="Directory for prompt templates.")
     parser.add_argument("--prompt-overrides", default=None, help="JSON file to override prompts per name/site.")
@@ -87,6 +99,14 @@ def _default_paths(base_url: str) -> tuple[Path, Path]:
 
 def main():
     args = parse_args()
+    if args.config:
+        from ..pipeline.staged_runner import load_run_config, run_staged
+
+        cfg = load_run_config(Path(args.config), args.set)
+        run_staged(cfg)
+        return
+    if not args.base_url:
+        raise SystemExit("--base-url is required unless --config is provided.")
     explore_cfg = ExploreConfig.from_args(args)
     driver_cfg = DriverConfig.from_args(args)
     policy_cfg = PolicyConfig.from_args(args)
@@ -101,7 +121,7 @@ def main():
         driver.nav_timeout_ms = args.timeout_ms
 
     pm_shared = None
-    if args.annotate or args.prompt_overrides or args.policy == "category-llm":
+    if args.annotate or args.prompt_overrides or args.policy in {"category-llm", "llm_action"}:
         try:
             pm_shared = PromptManager.from_root(
                 root=Path(args.prompts_dir).parent.parent,

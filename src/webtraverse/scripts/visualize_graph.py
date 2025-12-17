@@ -80,6 +80,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
   <div id="network"></div>
   <script>
     (() => {
+      const layoutMode = "__LAYOUT__";
+      const resolvedLayout = layoutMode === "__LAYOUT__" ? "force" : layoutMode;
       const nodeData = __NODES__;
       const edgeData = __EDGES__;
       const nodesDS = new vis.DataSet(nodeData);
@@ -102,6 +104,17 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         },
         interaction: { hover: true, tooltipDelay: 120 },
       };
+      if (resolvedLayout === "hierarchical") {
+        options.layout = {
+          hierarchical: {
+            enabled: true,
+            direction: "UD",
+            sortMethod: "directed",
+            levelSeparation: 120
+          }
+        };
+        options.physics = { enabled: false };
+      }
       const network = new vis.Network(container, data, options);
 
       const fitBtn = document.getElementById('fitBtn');
@@ -112,7 +125,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       const addEdgeBtn = document.getElementById('addEdgeBtn');
       const exportBtn = document.getElementById('exportBtn');
 
-      let physicsEnabled = true;
+      let physicsEnabled = resolvedLayout !== "hierarchical";
 
       fitBtn.onclick = () => network.fit();
       togglePhysicsBtn.onclick = () => {
@@ -189,27 +202,46 @@ def build_payload(graph: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
     nodes: List[Dict[str, Any]] = []
     edges: List[Dict[str, Any]] = []
     meta_by_id = {}
+    has_fine = False
+    for node in graph.get("nodes", []):
+        meta = node.get("metadata", {}) or {}
+        if meta.get("origin") == "fine_grained":
+            has_fine = True
+        meta_by_id[node["node_id"]] = meta
     for node in graph.get("nodes", []):
         label = node.get("url", "")
-        title = f"Depth: {node.get('depth', 0)}<br>Trace: {' > '.join(node.get('trace', []))}"
-        meta_by_id[node["node_id"]] = node.get("metadata", {})
-        nodes.append(
-            {
-                "id": node["node_id"],
-                "label": label,
-                "title": title,
-                "level": node.get("depth", 0),
-            }
-        )
+        trace = " > ".join(node.get("trace", []))
+        title = f"Depth: {node.get('depth', 0)}<br>Trace: {trace}"
+        meta = meta_by_id.get(node["node_id"], {})
+        is_fine = meta.get("origin") == "fine_grained"
+        if has_fine:
+            title += f"<br>Fine-grained: {'yes' if is_fine else 'no'}"
+        node_entry = {
+            "id": node["node_id"],
+            "label": label,
+            "title": title,
+            "level": node.get("depth", 0),
+        }
+        if has_fine and is_fine:
+            node_entry["color"] = {"background": "#10b981", "border": "#34d399"}
+        nodes.append(node_entry)
     for edge in graph.get("edges", []):
         child_meta = meta_by_id.get(edge["to"], {})
-        action_type = child_meta.get("action_type") or ""
-        selector = child_meta.get("selector") or ""
-        target_url = child_meta.get("target_url") or ""
-        # WebArena 风格：动作类型 + 选择器，避免自然语言
-        action_label = edge.get("action", "")
-        if action_type or selector:
-            action_label = f"{action_type or 'action'} | {selector}"
+        action_type = child_meta.get("action_type") or edge.get("action_type") or "action"
+        ax_id = child_meta.get("ax_id") or edge.get("ax_id") or ""
+        target_url = child_meta.get("target_url") or edge.get("target_url") or ""
+        action_desc = (
+            child_meta.get("action_desc")
+            or edge.get("action_text")
+            or child_meta.get("action_template")
+            or edge.get("action")
+            or ""
+        )
+        action_desc = str(action_desc).replace("\n", " ").strip()
+        if len(action_desc) > 80:
+            action_desc = action_desc[:77] + "..."
+        base = f"{action_type}({ax_id})" if ax_id else f"{action_type}()"
+        action_label = f"{base} where id is {action_desc}" if action_desc else base
         title = action_label
         if target_url:
             title += f"<br>{target_url}"
@@ -228,6 +260,7 @@ def main():
     parser = argparse.ArgumentParser(description="Visualize replay graph JSON into an interactive HTML.")
     parser.add_argument("--graph", required=True, help="Path to outward_graph.json")
     parser.add_argument("--output", default="outputs/outward_graph.html", help="Output HTML file")
+    parser.add_argument("--layout", choices=["force", "hierarchical"], default="force", help="Graph layout style.")
     args = parser.parse_args()
 
     graph = load_graph(Path(args.graph))
@@ -237,6 +270,7 @@ def main():
     html = (
         HTML_TEMPLATE.replace("__NODES__", json.dumps(payload["nodes"]))
         .replace("__EDGES__", json.dumps(payload["edges"]))
+        .replace("__LAYOUT__", args.layout)
     )
     out_path.write_text(html, encoding="utf-8")
     print(f"Saved visualization to {out_path}")

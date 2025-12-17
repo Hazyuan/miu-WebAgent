@@ -22,6 +22,7 @@ class Deduper:
       - "dom": only DOM hash (default)
       - "url": only canonical URL
       - "both": skip if either URL or DOM hash seen
+      - "axtree": only AXTree hash (callers pass the AXTree hash as dom_hash)
     """
 
     dedup_mode: str = "dom"
@@ -41,5 +42,7 @@ class Deduper:
             return canon in self.seen_urls
         if self.dedup_mode == "both":
             return dom_hash in self.seen_dom_hashes or canon in self.seen_urls
+        if self.dedup_mode == "axtree":
+            return dom_hash in self.seen_dom_hashes
         # default: dom
         return dom_hash in self.seen_dom_hashes

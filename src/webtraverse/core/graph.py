@@ -72,3 +72,16 @@ class ReplayGraph:
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
             json.dump(self.to_dict(), f, indent=2)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "ReplayGraph":
+        graph = cls(root_url=data.get("root_url", ""))
+        max_id = -1
+        for node_data in data.get("nodes", []):
+            node = GraphNode(**node_data)
+            graph.nodes[node.node_id] = node
+            if node.node_id > max_id:
+                max_id = node.node_id
+        graph.edges = list(data.get("edges", []))
+        graph._next_id = max_id + 1
+        return graph

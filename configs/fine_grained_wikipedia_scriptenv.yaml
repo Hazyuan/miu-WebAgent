@@ -1,0 +1,27 @@
+run:
+  base_url: "http://52.15.66.76:8888"
+  output_root: outputs
+  run_id: "wikipedia_fine_grained"
+  driver:
+    mode: scriptenv
+    storage_state: null
+    timeout_ms: 120000
+  prompts:
+    prompts_dir: src/webtraverse/prompts/templates
+    prompt_overrides: null
+    prompt_site: null
+  annotate:
+    enabled: false
+  stages:
+    - name: fine_grained
+      seed_graph: outputs/wikipedia_base/base/outward_graph.json
+      seed_selector: frontier_diverse
+      seed_limit: 32
+      explore:
+        max_depth: 1
+        max_nodes: 64
+        per_node: 4
+        dedup_mode: axtree
+      policy:
+        name: llm_action
+        model: gpt-4o-mini

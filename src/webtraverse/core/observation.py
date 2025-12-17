@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, List, Optional
 
-from .accessibility import format_ax_tree
+from .accessibility import format_ax_tree, strip_bbox_from_ax_tree
 
 
 @dataclass
@@ -37,6 +37,8 @@ class Observation:
         resolved_ax_text = ax_tree_text
         if resolved_ax_text is None and ax_nodes:
             resolved_ax_text = format_ax_tree(ax_nodes)
+        if resolved_ax_text:
+            resolved_ax_text = strip_bbox_from_ax_tree(resolved_ax_text)
         return cls(
             url=str(url or ""),
             html=html or "",

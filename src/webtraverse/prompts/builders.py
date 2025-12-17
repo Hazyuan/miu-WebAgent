@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from textwrap import dedent
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 
 @dataclass
@@ -209,5 +209,64 @@ class CategorySelectionPromptBuilder(BasePromptBuilder):
             f"请输出 JSON，字段 selection=[{{category: 字符串, indexes: [int, ...]}}]；每个 category 的 indexes 数量 <= {max_per_category}，总返回数 <= {per_page}。"
         )
         lines.append("请确保 JSON 可被机器解析，不要额外解释。")
+        user = {"role": "user", "content": [{"type": "text", "text": "\n".join(lines)}]}
+        return [sys, user]
+
+
+class ActionSelectionPromptBuilder(BasePromptBuilder):
+    """
+    Build messages for selecting next actions from candidates.
+    """
+
+    def system_message(self) -> str:
+        if self.system_override:
+            return self.system_override
+        return dedent(
+            """\
+            You are an expert web exploration planner. Your goal is to expand coverage and discover new states.
+            You MUST choose from the provided candidate list only.
+            Output JSON only: {"indexes":[...], "rationale":"..."}.
+
+            Priorities (high -> low):
+            1) Actions likely to reveal new content or state changes (tabs, filters, expanders, menus, pagination).
+            2) Navigational actions that lead to new sections/pages within the site.
+            3) Useful form interactions that reveal content (search, sort).
+
+            Avoid:
+            - Candidates marked as explored/unclickable.
+            - Redundant actions that likely keep the page unchanged.
+
+            If nothing is worthwhile, return {"indexes": [], "rationale": "..."}.
+            """
+        )
+
+    def build_messages(
+        self,
+        page_url: str,
+        node_trace: List[str],
+        interactions: List[Dict[str, Any]],
+        selection_context: Dict[str, Any],
+        top_k: int,
+        axtree_text: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        sys = {"role": "system", "content": [{"type": "text", "text": self.system_message()}]}
+        lines = []
+        lines.append(f"Current URL: {page_url}")
+        if node_trace:
+            lines.append("Action trace:")
+            lines.extend([f"- {step}" for step in node_trace[-6:]])
+        lines.append(f"Top-k requested: {top_k}")
+        if axtree_text:
+            lines.append("AXTree (truncated):")
+            lines.append(axtree_text[:4000])
+        lines.append("Selection context (JSON):")
+        lines.append(json.dumps(selection_context or {}, ensure_ascii=False))
+        lines.append("Candidates:")
+        for idx, inter in enumerate(interactions):
+            lines.append(
+                f"[{idx}] type={inter.get('action_type')} text='{inter.get('description')}' "
+                f"selector='{inter.get('selector')}' target_url='{inter.get('target_url')}' ax_id='{inter.get('ax_id')}'"
+            )
+        lines.append('Respond JSON only: {"indexes":[...], "rationale":"..."}')
         user = {"role": "user", "content": [{"type": "text", "text": "\n".join(lines)}]}
         return [sys, user]

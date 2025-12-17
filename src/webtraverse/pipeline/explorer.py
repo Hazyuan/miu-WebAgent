@@ -58,7 +58,7 @@ class ReplayTreeExplorer:
         self.visit_counts[canonicalize_url(root_obs.url)] += 1
         logger.info("Reset done url=%s", root_obs.url)
         logger.info("Root HTML length: %d", len(root_obs.html or ""))
-        root_dom = fingerprint_dom(root_obs.html)
+        root_dom = self._fingerprint_obs(root_obs)
         self.deduper.mark(base_url, root_dom)
         root_id = graph.add_node(
             url=canonicalize_url(root_obs.url),
@@ -104,7 +104,7 @@ class ReplayTreeExplorer:
                 self._dump_debug_html(node, page_obs)
                 continue
 
-            ranked = self._rank_and_sample(node, interactions)
+            ranked = self._rank_and_sample(node, interactions, getattr(page_obs, "ax_tree_text", None))
 
             taken = 0
             for interaction in ranked:
@@ -193,12 +193,20 @@ class ReplayTreeExplorer:
         # placeholder for future metadata persistence; currently no-op
         return
 
-    def _rank_and_sample(self, node, interactions: List[Interaction]) -> List[Interaction]:
+    def _rank_and_sample(
+        self,
+        node,
+        interactions: List[Interaction],
+        axtree_text: Optional[str] = None,
+    ) -> List[Interaction]:
         selection_context = {
             "unclickable_hashes": list(self.unclickable_hashes),
             "explored_hashes": list(self.explored_hashes),
             "visit_counts": self.visit_counts,
+            "node_trace": node.trace,
         }
+        if axtree_text:
+            selection_context["axtree_text"] = axtree_text
         ranked = self.policy.rank(
             page_summary=node.url,
             interactions=interactions,
@@ -226,7 +234,12 @@ class ReplayTreeExplorer:
         logger.info("  Action: %s -> %s", spec.raw_description, spec.target_url)
         next_obs = self.driver.act(interaction, text_value=interaction.text_hint)
         logger.info("    Visited url=%s", next_obs.url)
-        next_dom = fingerprint_dom(next_obs.html)
+        visited_host = urlparse(next_obs.url or "").netloc
+        if visited_host and allowed_host and visited_host != allowed_host:
+            logger.info("    Skipping external visited host=%s (base_host=%s)", visited_host, allowed_host)
+            self._mark_unclickable(node.url, interaction)
+            return None
+        next_dom = self._fingerprint_obs(next_obs)
         if self.deduper.should_skip(next_obs.url, next_dom):
             logger.info("    Skipping (dedup) url=%s", next_obs.url)
             self._mark_unclickable(node.url, interaction)
@@ -310,6 +323,9 @@ class ReplayTreeExplorer:
             logger.info("Saved debug HTML to %s", debug_path)
         except Exception as exc:
             logger.warning("Failed to write debug HTML for node %d: %s", node.node_id, exc)
+
+    def _fingerprint_obs(self, obs) -> str:
+        return fingerprint_dom(getattr(obs, "html", "") or "")
 
     @staticmethod
     def _estimate_cost(model: str, prompt_tokens: int, completion_tokens: int) -> float:

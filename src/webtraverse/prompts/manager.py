@@ -13,6 +13,7 @@ from .builders import (
     TaskSynthesisPromptBuilder,
     PageTasksPromptBuilder,
     CategorySelectionPromptBuilder,
+    ActionSelectionPromptBuilder,
 )
 
 
@@ -53,6 +54,8 @@ class PromptManager:
             return PageTasksPromptBuilder(system_override=override)
         if name == "category_selection":
             return CategorySelectionPromptBuilder(system_override=override)
+        if name == "action_selection":
+            return ActionSelectionPromptBuilder(system_override=override)
         raise ValueError(f"Unknown prompt builder name: {name}")
 
     @classmethod

@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 
 from ..drivers import BrowserGymRunner, HttpFetcher, PlaywrightDriver
 from ..pipeline import AnnotationPipeline
-from ..policy import CategoryLLMPolicy, HeuristicPolicy
+from ..policy import CategoryLLMPolicy, HeuristicPolicy, LLMActionPolicy
 from ..prompts import PromptManager
 
 logger = logging.getLogger(__name__)
@@ -170,7 +170,7 @@ class DriverConfig:
 
 @dataclass
 class PolicyConfig:
-    name: str = "heuristic"  # heuristic | category-llm
+    name: str = "heuristic"  # heuristic | category-llm | llm_action
     model: str = "gpt-4o-mini"
     per_page: int = 6
     max_per_category: int = 2
@@ -188,6 +188,18 @@ class PolicyConfig:
                 per_page=self.per_page,
                 max_per_category=self.max_per_category,
                 prompt_builder=builder,
+            )
+        if self.name == "llm_action":
+            action_builder = None
+            if prompt_manager:
+                try:
+                    action_builder = prompt_manager.get_builder("action_selection")
+                except Exception:
+                    action_builder = None
+            return LLMActionPolicy(
+                model=self.model,
+                per_page=self.per_page,
+                prompt_builder=action_builder,
             )
         return HeuristicPolicy(per_page=self.per_page)
 
