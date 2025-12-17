@@ -6,7 +6,7 @@ from typing import Any, Optional
 
 from playwright.sync_api import sync_playwright
 
-from ..core import Observation, format_ax_tree
+from ..core import Observation
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +31,7 @@ class PlaywrightDriver:
         self._browser = None
         self._context = None
         self._page = None
+        self._cdp = None
 
     def _ensure_started(self):
         if self._pw is None:
@@ -40,6 +41,11 @@ class PlaywrightDriver:
             self._context = self._browser.new_context(**ctx_kwargs)
             self._context.set_default_timeout(self.timeout_ms)
             self._page = self._context.new_page()
+            try:
+                self._cdp = self._context.new_cdp_session(self._page)
+                self._cdp.send("Accessibility.enable")
+            except Exception as exc:  # pragma: no cover - best effort
+                logger.debug("Failed to init CDP session: %s", exc)
 
     def reset(self, start_url: str) -> Observation:
         self._ensure_started()
@@ -102,6 +108,7 @@ class PlaywrightDriver:
             self._context = None
             self._page = None
             self._pw = None
+            self._cdp = None
 
     def _navigate(self, url: str) -> None:
         """
@@ -121,22 +128,106 @@ class PlaywrightDriver:
 
     def _ax_snapshot(self) -> tuple[Optional[list], Optional[str]]:
         """
-        Capture a lightweight AXTree similar to SynthAgent: assign deterministic ids,
-        keep role/name, and render a text tree for LLM input.
+        Capture a CDP accessibility tree with bounds. Falls back to playwright snapshot.
         """
         try:
-            snap = self._page.accessibility.snapshot(root=None, interesting_only=True)
-            flat = []
+            client = self._cdp or self._context.new_cdp_session(self._page)
+            try:
+                client.send("Accessibility.enable")
+            except Exception:
+                pass
+            tree_resp = client.send("Accessibility.getFullAXTree", {})
+            nodes_raw = tree_resp.get("nodes", [])
+            if not nodes_raw:
+                raise ValueError("AXTree empty")
 
-            def _walk(node, idx_iter):
-                nid = next(idx_iter)
-                flat.append({"id": nid, "name": node.get("name"), "role": node.get("role")})
-                for child in node.get("children", []) or []:
-                    _walk(child, idx_iter)
+            node_map = {str(n.get("nodeId")): n for n in nodes_raw}
 
-            _walk(snap or {}, iter(range(1_000_000)))
-            text = format_ax_tree(flat)
-            return flat, text
+            def _bound_for_backend(backend_node_id: Any) -> Optional[list]:
+                try:
+                    resp = client.send("DOM.resolveNode", {"backendNodeId": int(backend_node_id)})
+                    object_id = resp["object"]["objectId"]
+                    rect_resp = client.send(
+                        "Runtime.callFunctionOn",
+                        {
+                            "objectId": object_id,
+                            "functionDeclaration": """
+                                function() {
+                                    if (this.nodeType == 3) {
+                                        var range = document.createRange();
+                                        range.selectNode(this);
+                                        var rect = range.getBoundingClientRect().toJSON();
+                                        range.detach();
+                                        return rect;
+                                    } else {
+                                        return this.getBoundingClientRect().toJSON();
+                                    }
+                                }
+                            """,
+                            "returnByValue": True,
+                        },
+                    )
+                    val = rect_resp["result"]["value"]
+                    return [val.get("x", 0), val.get("y", 0), val.get("width", 0), val.get("height", 0)]
+                except Exception:
+                    return None
+
+            ax_nodes = []
+
+            def _dfs(nid: str, depth: int, lines: list[str]) -> None:
+                node = node_map.get(nid, {})
+                role = (node.get("role") or {}).get("value")
+                name = (node.get("name") or {}).get("value", "")
+                backend = node.get("backendDOMNodeId")
+                union_bound = _bound_for_backend(backend) if backend else None
+                ax_nodes.append(
+                    {
+                        "id": nid,
+                        "role": role,
+                        "name": name,
+                        "backend_id": backend,
+                        "union_bound": union_bound,
+                    }
+                )
+                label = f"[{nid}] {role} '{name}'".strip()
+                if union_bound:
+                    label += f" bbox={union_bound}"
+                lines.append("\t" * depth + label)
+                for child in node.get("childIds", []) or []:
+                    _dfs(str(child), depth + 1, lines)
+
+            lines: list[str] = []
+            root_id = str(nodes_raw[0].get("nodeId"))
+            _dfs(root_id, 0, lines)
+
+            # prepend tab titles for parity with SynthAgent
+            try:
+                pages = self._context.pages
+                titles = [p.title() for p in pages]
+                active_idx = pages.index(self._page)
+                for i, t in enumerate(titles):
+                    prefix = "Tab %d (current): " % i if i == active_idx else f"Tab {i}: "
+                    titles[i] = prefix + t
+                header = " | ".join(titles)
+            except Exception:
+                header = ""
+            text = ("\n\n".join([header, "\n".join(lines)])).strip() if header else "\n".join(lines)
+            return ax_nodes, text
         except Exception as exc:  # pragma: no cover - best effort
-            logger.debug("accessibility snapshot failed: %s", exc)
-            return None, None
+            logger.debug("accessibility snapshot via CDP failed: %s", exc)
+            try:
+                snap = self._page.accessibility.snapshot(root=None, interesting_only=True)
+                flat = []
+
+                def _walk(node, idx_iter):
+                    nid = next(idx_iter)
+                    flat.append({"id": nid, "name": node.get("name"), "role": node.get("role")})
+                    for child in node.get("children", []) or []:
+                        _walk(child, idx_iter)
+
+                _walk(snap or {}, iter(range(1_000_000)))
+                text = "\n".join(f"[{n.get('id')}] {n.get('role')} '{n.get('name') or ''}'" for n in flat)
+                return flat, text
+            except Exception as inner_exc:
+                logger.debug("playwright accessibility snapshot failed: %s", inner_exc)
+                return None, None

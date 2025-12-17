@@ -3,33 +3,31 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Optional
 
-from ..core import Observation, format_ax_tree
+from ..core import Observation
 
 logger = logging.getLogger(__name__)
 
 
-def default_action_adapter(interaction, text_value: Optional[str] = None) -> dict:
+def default_action_adapter(interaction, text_value: Optional[str] = None) -> Optional[str]:
     """
-    Convert an Interaction into a BrowserGym-compatible action.
-    If ax_id/bid is available, emit a HighLevelActionSet string (click('id'), fill('id',"text")).
-    Otherwise fall back to dict schema.
+    Convert an Interaction into a BrowserGym HighLevelActionSet string.
+    Returns None when a bid/target is missing (caller should skip).
     """
     bid = getattr(interaction, "ax_id", None)
     if interaction.action_type == "click":
-        if bid:
-            return f"click('{bid}')"
-        return {"action": "click", "selector": interaction.selector}
+        return f"click('{bid}')" if bid else "report_infeasible('missing bid')"
     if interaction.action_type == "type":
+        if not bid:
+            return "report_infeasible('missing bid')"
         text = text_value or interaction.text_hint or ""
-        if bid:
-            return f"fill('{bid}', \"{text}\")"
-        return {"action": "fill", "selector": interaction.selector, "text": text}
+        safe_text = repr(text)
+        return f"fill('{bid}', {safe_text})"
     if interaction.action_type == "navigate":
-        return {
-            "action": "navigate",
-            "url": interaction.target_url,
-        }
-    raise ValueError(f"Unknown action_type {interaction.action_type}")
+        if not getattr(interaction, "target_url", None):
+            return None
+        safe_url = repr(interaction.target_url)
+        return f"goto({safe_url})"
+    return None
 
 
 class BrowserGymRunner:
@@ -41,7 +39,7 @@ class BrowserGymRunner:
     def __init__(
         self,
         headless: bool = True,
-        action_adapter: Callable[[Any, Optional[str]], dict] = default_action_adapter,
+        action_adapter: Callable[[Any, Optional[str]], Optional[str]] = default_action_adapter,
         env_kwargs: Optional[dict] = None,
         storage_state_path: Optional[str] = None,
         nav_timeout_ms: int = 30000,
@@ -111,6 +109,13 @@ class BrowserGymRunner:
         if not self.env:
             raise RuntimeError("Environment not initialized, call reset() first.")
         action = self.action_adapter(interaction, text_value)
+        if not action:
+            logger.warning("Skipping action due to missing mapping: %s", getattr(interaction, "description", ""))
+            obs = self.env._get_obs()
+            info = {}
+            observation = self._extract_observation(obs, info, getattr(interaction, "target_url", "") or self._last_url or "")
+            self._last_url = observation.url
+            return observation
         obs, reward, terminated, truncated, info = self.env.step(action)
         done = terminated or truncated
         if done:
@@ -139,70 +144,33 @@ class BrowserGymRunner:
                 logger.warning("Failed to close env: %s", exc)
             self.env = None
 
-    @staticmethod
-    def _extract_observation(obs: Any, info: dict, fallback_url: str) -> Observation:
+    def _extract_observation(self, obs: Any, info: dict, fallback_url: str) -> Observation:
         html = ""
-        ax_nodes = None
-        ax_tree_text = None
+        page_url = ""
         axtree_object = None
         extra_props = None
-        page_url = None
         if isinstance(obs, dict):
-            page_obj = obs.get("page")
-            if page_obj is not None:
-                try:
-                    html = page_obj.content()
-                    page_url = page_obj.url
-                except Exception:
-                    html = ""
-                try:
-                    snap = page_obj.accessibility.snapshot(root=None, interesting_only=False)
-                    # flatten to list with synthetic ids similar to Playwright driver
-                    flat = []
-
-                    def _walk(node, idx_iter):
-                        nid = next(idx_iter)
-                        flat.append({"id": nid, "name": node.get("name"), "role": node.get("role")})
-                        for child in node.get("children", []) or []:
-                            _walk(child, idx_iter)
-
-                    if snap:
-                        _walk(snap, iter(range(1_000_000)))
-                        ax_nodes = flat
-                        ax_tree_text = format_ax_tree(flat)
-                except Exception:
-                    ax_nodes = None
-            html = html or (
+            html = (
                 obs.get("page_html")
                 or obs.get("html")
                 or obs.get("raw_html")
-                or obs.get("dom_snapshot")
                 or ""
             )
-        if isinstance(obs, dict):
+            page_url = obs.get("url") or ""
             axtree_object = obs.get("axtree_object")
             extra_props = obs.get("extra_element_properties")
-        html = html or info.get("page_html") or info.get("raw_html") or info.get("dom_snapshot") or ""
-        url = (
-            page_url
-            or info.get("page_url")
-            or info.get("url")
-            or (obs.get("url") if isinstance(obs, dict) else None)
-            or fallback_url
-        )
-        if ax_nodes is None and isinstance(info, dict):
-            ax_nodes = (
-                info.get("accessibility_tree")
-                or info.get("ax_tree")
-                or info.get("ax_nodes")
-                or info.get("obs_nodes_info")
-            )
-        if ax_tree_text is None and ax_nodes:
-            ax_tree_text = format_ax_tree(ax_nodes)
-        if axtree_object is None and isinstance(info, dict):
-            axtree_object = info.get("axtree_object")
-        if extra_props is None and isinstance(info, dict):
-            extra_props = info.get("extra_element_properties")
+
+        if not html and self.env is not None:
+            try:
+                html = self.env.page.content()
+                page_url = page_url or getattr(self.env.page, "url", "") or ""
+            except Exception:
+                html = html
+
+        ax_nodes, ax_tree_text, merged_props = self._build_ax_from_bg(axtree_object, extra_props)
+        extra_props = merged_props
+
+        url = page_url or info.get("page_url") or info.get("url") or fallback_url
         return Observation.build(
             url=url,
             html=html,
@@ -212,3 +180,78 @@ class BrowserGymRunner:
             axtree_object=axtree_object,
             storage_state=info.get("storage_state") if isinstance(info, dict) else None,
         )
+
+    @staticmethod
+    def _build_ax_from_bg(axtree_object: Any, extra_props: Optional[dict]) -> tuple[Optional[list], Optional[str], Optional[dict]]:
+        """
+        Convert BrowserGym axtree_object + extra_element_properties into ax_nodes + tree text.
+        """
+        if not axtree_object or "nodes" not in axtree_object:
+            return None, None, extra_props
+
+        nodes_raw = axtree_object.get("nodes", [])
+        props = {}
+        if extra_props:
+            for bid, payload in extra_props.items():
+                props[str(bid)] = dict(payload)
+
+        ax_nodes = []
+        node_index = {n.get("nodeId"): n for n in nodes_raw}
+
+        def _get_child_ids(node):
+            try:
+                return node.get("childIds", [])
+            except Exception:
+                return []
+
+        def _node_label(nid: str, node: dict) -> str:
+            role = node.get("role", {}).get("value")
+            name = node.get("name", {}).get("value", "")
+            bid = node.get("browsergym_id") or ""
+            label = f"[{nid}] {role} '{name}'".strip()
+            if bid:
+                label += f" bid={bid}"
+            return label
+
+        def _dfs(nid: str, depth: int) -> list[str]:
+            node = node_index.get(nid, {})
+            lines = []
+            label = _node_label(nid, node)
+            lines.append("\t" * depth + label)
+            for child in _get_child_ids(node):
+                lines.extend(_dfs(child, depth + 1))
+            return lines
+
+        for n in nodes_raw:
+            nid = str(n.get("nodeId"))
+            bid = n.get("browsergym_id")
+            role = n.get("role", {}).get("value")
+            name = n.get("name", {}).get("value", "")
+            backend_id = n.get("backendDOMNodeId")
+            union_bound = None
+            if bid and props and str(bid) in props:
+                union_bound = props[str(bid)].get("bbox")
+            ax_nodes.append(
+                {
+                    "id": bid or nid,
+                    "node_id": nid,
+                    "bid": bid,
+                    "role": role,
+                    "name": name,
+                    "backend_id": backend_id,
+                    "union_bound": union_bound,
+                }
+            )
+            if bid:
+                merged = props.setdefault(str(bid), {})
+                merged.setdefault("role", role)
+                merged.setdefault("name", name)
+                merged.setdefault("text", name)
+                merged.setdefault("backend_id", backend_id)
+                if union_bound is not None:
+                    merged.setdefault("bbox", union_bound)
+
+        root_id = str(nodes_raw[0].get("nodeId")) if nodes_raw else None
+        lines = _dfs(root_id, 0) if root_id else []
+        ax_tree_text = "\n".join(lines) if lines else None
+        return ax_nodes, ax_tree_text or None, props or extra_props

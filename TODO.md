@@ -11,6 +11,13 @@
 - [x] 标准 action schema：定义 click/type/scroll/goto 的统一格式用于回放/训练，避免 selector/bid 混用。
 - [x] Driver 观测/动作统一：提供 `Observation.build` 规范输出（url/html/ax_nodes/ax_tree_text/extra_props/storage_state），各 driver 使用同一入口。
 
+## Driver/观测修复（参考 SynthAgent ScriptBrowserEnv 与 ServiceNow BrowserGym）
+- [x] 补全 ScriptEnvDriver（SynthAgent 同款）：将 `src/webtraverse/drivers/scriptenv.py` 挪入本仓驱动并挂到 `DriverConfig(mode="scriptenv")`，直接调用 `browser_env.envs.ScriptBrowserEnv`（`observation_type="accessibility_tree"`、`current_viewport_only=True`）。用 `info["observation_metadata"]["text"]["obs_nodes_info"]` 解析出 `ax_nodes`（id/role/name/backend_id/union_bound）和 `obs["text"]` 作为 `ax_tree_text`，带上 `storage_state/page_url`，动作使用 `create_goto_url_action/create_id_based_action`，避免回退到裸 Page.click/fill。
+- [x] PlaywrightDriver 观测提升：使用 CDP (`Accessibility.getFullAXTree` + bounding rect) 生成 SynthAgent 风格的树字符串（含 Tab 标题）和 bounds，而不是 `page.accessibility.snapshot(interesting_only=True)`；在失败时兜底但仍返回上次 url/html；提取 backendNodeId->bounding rect 写入 `ax_nodes`，便于后续 match/回放。
+- [x] BrowserGymRunner obs 对齐：不要再调 `page.accessibility.snapshot`，而是将 env 返回的 `axtree_object`（节点含 `browsergym_id`）和 `extra_element_properties` 合并成 `ax_nodes`/`ax_tree_text`（role/name/bid/bbox/clickable/visibility），保留原始对象到 `axtree_object/extra_props`，并落盘 url/html/open_pages_urls。
+- [x] BrowserGymRunner action 适配：默认 action_adapter 只产出 HighLevelActionSet 字符串 `click('bid')`/`fill('bid', "text")`/`goto(url)`，无 bid 时走 `report_infeasible` 或跳过，移除 dict fallbacks（现有 `HighLevelActionSet().to_python_code` 无法解析 dict）。restore/reset 时通过 `pw_context_kwargs.storage_state` 透传 cookie。
+- [ ] WebArena props -> Interaction：利用 BrowserGym 的 `axtree_object`/`extra_element_properties` 补充 `role/tag/text/href` 字段再喂给 `extract_webarena_actions`，或直接在 driver 中构造 Interaction 列表（click/type 带 bid 和 target_url），确保 `require_ax_id=True` 场景可用。
+
 
 收敛探索基类：新增 core/explore_base.py（或 pipeline/base.py）定义 Observation/Interaction/State dataclass、driver/策略的接口契约，封装 reset/restore/act/记录节点/统计，ReplayTreeExplorer 继承使用，减少探测逻辑散落在 explore 循环内部。
 抽象配置：仿 syn/args.py，用 dataclass 封装 DriverConfig/PolicyConfig/ExploreConfig/AnnotateConfig，提供 pre_process（输出目录、日志、默认 prompt/模型），CLI 只做解析->构建 config-> explorer.run(config)。

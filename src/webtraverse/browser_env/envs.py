@@ -1,6 +1,7 @@
 import json
 import re
 import time
+import logging
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,6 +30,8 @@ from .utils import (
     Observation,
     png_bytes_to_numpy,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -84,6 +87,8 @@ class ScriptBrowserEnv(Env[dict[str, Observation], Action]):
         viewport_size: ViewportSize = {"width": 1280, "height": 720},
         save_trace_enabled: bool = False,
         sleep_after_execution: float = 0.0,
+        timeout_ms: int = 90000,
+        nav_retries: int = 2,
     ):
         # TODO: make Space[Action] = ActionSpace
         self.action_space = get_action_space()  # type: ignore[assignment]
@@ -94,6 +99,8 @@ class ScriptBrowserEnv(Env[dict[str, Observation], Action]):
         self.viewport_size = viewport_size
         self.save_trace_enabled = save_trace_enabled
         self.sleep_after_execution = sleep_after_execution
+        self.timeout_ms = timeout_ms
+        self.nav_retries = nav_retries
 
         match observation_type:
             case "html" | "accessibility_tree":
@@ -145,24 +152,53 @@ class ScriptBrowserEnv(Env[dict[str, Observation], Action]):
             geolocation=geolocation,
             device_scale_factor=1,
         )
+        try:
+            self.context.set_default_timeout(self.timeout_ms)
+        except Exception:
+            pass
         if self.save_trace_enabled:
             self.context.tracing.start(screenshots=True, snapshots=True)
         if start_url:
             start_urls = start_url.split(" |AND| ")
             for url in start_urls:
                 page = self.context.new_page()
+                try:
+                    page.set_default_timeout(self.timeout_ms)
+                except Exception:
+                    pass
                 client = page.context.new_cdp_session(
                     page
                 )  # talk to chrome devtools
                 if self.text_observation_type == "accessibility_tree":
                     client.send("Accessibility.enable")
                 page.client = client  # type: ignore # TODO[shuyanzh], fix this hackey client
-                page.goto(url)
+                last_err = None
+                for attempt in range(1, self.nav_retries + 1):
+                    try:
+                        page.goto(url, timeout=self.timeout_ms * attempt)
+                        last_err = None
+                        break
+                    except Exception as exc:
+                        last_err = exc
+                        logger.warning(
+                            "Navigation attempt %d/%d to %s failed: %s",
+                            attempt,
+                            self.nav_retries,
+                            url,
+                            exc,
+                        )
+                        time.sleep(1.0)
+                if last_err:
+                    raise last_err
             # set the first page as the current page
             self.page = self.context.pages[0]
             self.page.bring_to_front()
         else:
             self.page = self.context.new_page()
+            try:
+                self.page.set_default_timeout(self.timeout_ms)
+            except Exception:
+                pass
             client = self.page.context.new_cdp_session(self.page)
             if self.text_observation_type == "accessibility_tree":
                 client.send("Accessibility.enable")

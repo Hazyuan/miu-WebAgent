@@ -121,36 +121,35 @@ def extract_interactions(
         )
 
     # match to accessibility nodes (if provided) to attach ax_id
-def _match_ax_id(desc: str, action_type: str) -> Optional[str]:
-    if not ax_nodes:
-        return None
-    desc_norm = normalize_text(desc).lower()
-    role_whitelist = {
-        "click": {"link", "button", "menuitem", "tab", "checkbox", "radio"},
-        "type": {"textbox", "combobox", "searchbox", "spinbutton"},
-    }.get(action_type, set())
-    # 1) exact name match
-    for node in ax_nodes:
-        name = normalize_text(node.get("name") or "").lower()
-        role = (node.get("role") or "").lower()
-        if role_whitelist and role not in role_whitelist:
-            continue
-        if name and name == desc_norm:
-            return str(node.get("id"))
-    # 2) substring match
-    for node in ax_nodes:
-        name = normalize_text(node.get("name") or "").lower()
-        if name and name in desc_norm:
-            return str(node.get("id"))
-    # 3) fallback: first node with whitelisted role
-    for node in ax_nodes:
-        role = (node.get("role") or "").lower()
-        if role_whitelist and role in role_whitelist:
-            return str(node.get("id"))
-    # 4) final fallback: first ax node id if available
-    first = ax_nodes[0]
-    return str(first.get("id") or first.get("nid") or 0)
-    return None
+    def _match_ax_id(desc: str, action_type: str) -> Optional[str]:
+        if not ax_nodes:
+            return None
+        desc_norm = normalize_text(desc).lower()
+        role_whitelist = {
+            "click": {"link", "button", "menuitem", "tab", "checkbox", "radio"},
+            "type": {"textbox", "combobox", "searchbox", "spinbutton"},
+        }.get(action_type, set())
+        # 1) exact name match
+        for node in ax_nodes:
+            name = normalize_text(node.get("name") or "").lower()
+            role = (node.get("role") or "").lower()
+            if role_whitelist and role not in role_whitelist:
+                continue
+            if name and name == desc_norm:
+                return str(node.get("id"))
+        # 2) substring match
+        for node in ax_nodes:
+            name = normalize_text(node.get("name") or "").lower()
+            if name and name in desc_norm:
+                return str(node.get("id"))
+        # 3) fallback: first node with whitelisted role
+        for node in ax_nodes:
+            role = (node.get("role") or "").lower()
+            if role_whitelist and role in role_whitelist:
+                return str(node.get("id"))
+        # 4) final fallback: first ax node id if available
+        first = ax_nodes[0]
+        return str(first.get("id") or first.get("nid") or 0)
 
     for inter in interactions:
         inter.ax_id = _match_ax_id(inter.description, inter.action_type)

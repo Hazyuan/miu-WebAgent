@@ -144,8 +144,26 @@ class ReplayTreeExplorer:
         self.explored_hashes.add(h)
 
     def _collect_interactions(self, node, page_obs) -> List[Interaction]:
-        if getattr(page_obs, "extra_props", None):
-            interactions = extract_webarena_actions(page_obs.extra_props, base_url=node.url)
+        extra_props = getattr(page_obs, "extra_props", None)
+        use_webarena_props = False
+        if extra_props:
+            try:
+                # detect BrowserGym-style props (clickable/bid/bbox)
+                for v in extra_props.values():
+                    if isinstance(v, dict) and (
+                        "clickable" in v
+                        or "bid" in v
+                        or "bbox" in v
+                        or "set_of_marks" in v
+                        or "visibility" in v
+                    ):
+                        use_webarena_props = True
+                        break
+            except Exception:
+                use_webarena_props = False
+
+        if use_webarena_props:
+            interactions = extract_webarena_actions(extra_props, base_url=node.url)
             interactions = interactions or []
             logger.info("Found %d actions from extra properties", len(interactions))
             self._update_node_valid_actions(node.node_id, interactions)
@@ -172,14 +190,8 @@ class ReplayTreeExplorer:
         return interactions
 
     def _update_node_valid_actions(self, node_id: int, interactions: List[Interaction]):
-        if node_id not in getattr(self, "node_output_dir", {}):
-            pass
-        # note: storing lightweight action info on node metadata
-        try:
-            if node_id in getattr(self, "node_output_dir", {}):
-                return
-        except Exception:
-            pass
+        # placeholder for future metadata persistence; currently no-op
+        return
 
     def _rank_and_sample(self, node, interactions: List[Interaction]) -> List[Interaction]:
         selection_context = {
