@@ -4,9 +4,10 @@ import argparse
 import json
 import logging
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from webtraverse.annotation import AnnotationPipeline
+from webtraverse.llm.costs import estimate_cost
 from webtraverse.prompts import PromptManager
 
 logger = logging.getLogger("webtraverse-annotate")
@@ -145,17 +146,7 @@ def run_annotation(graph_path: Path, node_dir: Path, annotator: AnnotationPipeli
 def _estimate_cost(model: str | None, pt: int, ct: int) -> Optional[float]:
     if not model:
         return None
-    # price per 1k tokens; defaults to gpt-4o-mini if not matched
-    pricing = {
-        "gpt-4o-mini": {"prompt": 0.00015, "completion": 0.0006},
-        "gpt-4o": {"prompt": 0.005, "completion": 0.015},
-    }
-    key = model
-    if key not in pricing:
-        # fallback to mini pricing
-        key = "gpt-4o-mini"
-    rate = pricing[key]
-    return (pt / 1000) * rate["prompt"] + (ct / 1000) * rate["completion"]
+    return estimate_cost(model, pt, ct)
 
 
 def build_annotator(prompts_dir: Path, model: str | None) -> AnnotationPipeline:

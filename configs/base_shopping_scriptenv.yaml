@@ -21,5 +21,5 @@ run:
         dedup_mode: both
       policy:
         name: category-llm
-        model: gpt-4o-mini
-        max_per_category: 2
+        model: gpt-4
+        max_per_category: 10

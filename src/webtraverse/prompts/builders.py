@@ -100,6 +100,7 @@ class TaskSynthesisPromptBuilder(BasePromptBuilder):
             that is immediately actionable on the final page.
 
             Guidelines:
+            - Use provided site-specific insight templates (if any) as inspiration; keep tasks grounded in the actual path semantics.
             - Ground the task in the provided path semantics/element text; do not invent entities not implied.
             - Keep the task standalone (no references to "current page"); make it executable in the site context.
             - Difficulty scales with path length: longer paths → more specific multi-hop goals; short paths → simple nav/info.
@@ -109,7 +110,14 @@ class TaskSynthesisPromptBuilder(BasePromptBuilder):
             """
         )
 
-    def build_messages(self, start_url: str, end_url: str, path: List[Dict[str, Any]], difficulty: int) -> List[Dict[str, Any]]:
+    def build_messages(
+        self,
+        start_url: str,
+        end_url: str,
+        path: List[Dict[str, Any]],
+        difficulty: int,
+        insight_templates: str | None = None,
+    ) -> List[Dict[str, Any]]:
         sys = {"role": "system", "content": [{"type": "text", "text": self.system_message()}]}
         path_str = json.dumps(path, ensure_ascii=False)
         path_lines = []
@@ -127,6 +135,7 @@ class TaskSynthesisPromptBuilder(BasePromptBuilder):
                 self._text_block("# Path depth/len", str(difficulty)),
                 self._text_block("# Path (detailed JSON)", path_str),
                 self._text_block("# Path (concise)", "\n".join(path_lines) or "(empty)"),
+                *( [self._text_block("# Insight templates (site-specific)", insight_templates)] if insight_templates else [] ),
                 {
                     "type": "text",
                     "text": (

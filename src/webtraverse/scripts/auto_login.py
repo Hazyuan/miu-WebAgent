@@ -271,9 +271,8 @@ if __name__ == "__main__":
     parser.add_argument("--auth_folder", type=str, default="./.auth")
     args = parser.parse_args()
     if not args.site_list:
-        main()
+        main(auth_folder=args.auth_folder)
     else:
-        if "all" in args.site_list:
-            main(auth_folder=args.auth_folder)
-        else:
-            renew_comb(args.site_list, auth_folder=args.auth_folder)
+        targets = SITES if "all" in args.site_list else args.site_list
+        for site in targets:
+            login_site(site, auth_folder=args.auth_folder)

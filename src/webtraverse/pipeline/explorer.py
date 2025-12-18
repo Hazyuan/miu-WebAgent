@@ -10,6 +10,7 @@ from ..core import Deduper, ReplayGraph, canonicalize_url, fingerprint_dom
 from ..core.models import ActionSpec
 from ..extractors import Interaction, extract_interactions, extract_webarena_actions
 from ..io import NodeArtifactWriter
+from ..llm.costs import estimate_cost
 from .annotate import AnnotationPipeline
 
 logger = logging.getLogger(__name__)
@@ -329,14 +330,7 @@ class ReplayTreeExplorer:
 
     @staticmethod
     def _estimate_cost(model: str, prompt_tokens: int, completion_tokens: int) -> float:
-        pricing = {
-            "gpt-4o-mini": {"prompt": 0.00015 / 1000, "completion": 0.0006 / 1000},
-            "gpt-4o": {"prompt": 0.005 / 1000, "completion": 0.015 / 1000},
-        }
-        for key, rate in pricing.items():
-            if key in model:
-                return prompt_tokens * rate["prompt"] + completion_tokens * rate["completion"]
-        return 0.0
+        return estimate_cost(model, prompt_tokens, completion_tokens)
 
     def _load_selection_state(self):
         try:

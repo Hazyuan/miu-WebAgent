@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Tuple, Optional, Iterable
 
 from webtraverse.prompts import PromptManager
+from webtraverse.llm.costs import estimate_cost
 
 logger = logging.getLogger("webtraverse-synth")
 
@@ -24,6 +25,65 @@ def _load_meta(node_dir: Path, node_id: int) -> Dict[str, Any]:
         return json.loads(meta_path.read_text(encoding="utf-8"))
     except Exception:
         return {}
+
+
+def _load_refer_templates(path: Optional[Path]) -> Dict[str, Any]:
+    if not path:
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        logger.warning("Failed to load refer templates from %s", path)
+        return {}
+
+
+def _infer_site_type(root_url: str) -> Optional[str]:
+    if not root_url:
+        return None
+    url = root_url.lower()
+    if "shopping_admin" in url or ("admin" in url and "shop" in url):
+        return "ShoppingAdmin"
+    if "gitlab" in url:
+        return "GitLab"
+    if "reddit" in url:
+        return "Reddit"
+    if "map" in url:
+        return "Map"
+    if "shopping" in url or "shop" in url:
+        return "Shopping"
+    return None
+
+
+def _select_insight_templates(site_type: Optional[str], refer_data: Dict[str, Any], k: int) -> Tuple[str, List[Dict[str, Any]]]:
+    if not site_type or not refer_data:
+        return "", []
+    site_block = refer_data.get(site_type) or {}
+    if not isinstance(site_block, dict):
+        return "", []
+    insights: List[Dict[str, Any]] = []
+    for category, data in site_block.items():
+        intents = data.get("intents") if isinstance(data, dict) else None
+        if not intents:
+            continue
+        pool = [i.get("template") for i in intents if isinstance(i, dict) and i.get("template")]
+        if not pool:
+            continue
+        sample_size = min(k, len(pool)) if k and k > 0 else len(pool)
+        chosen = random.sample(pool, sample_size) if sample_size and sample_size < len(pool) else pool
+        insights.append(
+            {
+                "category": category,
+                "description": data.get("description", "") if isinstance(data, dict) else "",
+                "intents": chosen,
+            }
+        )
+    lines: List[str] = []
+    for block in insights:
+        desc = block.get("description", "")
+        lines.append(f"{block['category']}: {desc}")
+        for tmpl in block["intents"]:
+            lines.append(f"- {tmpl}")
+    return "\n".join(lines), insights
 
 
 def _normalize_semantic(raw: Any, fallback: str) -> str:
@@ -55,13 +115,7 @@ def _save_tasks(tasks: List[Dict[str, Any]], path: Path) -> None:
 
 
 def _estimate_cost(model: str, pt: int, ct: int) -> Optional[float]:
-    pricing = {
-        "gpt-4o-mini": {"prompt": 0.00015, "completion": 0.0006},
-        "gpt-4o": {"prompt": 0.005, "completion": 0.015},
-    }
-    key = model if model in pricing else "gpt-4o-mini"
-    rate = pricing[key]
-    return (pt / 1000) * rate["prompt"] + (ct / 1000) * rate["completion"]
+    return estimate_cost(model, pt, ct)
 
 
 def _adjacency(graph: Dict[str, Any]) -> Dict[int, List[Dict[str, Any]]]:
@@ -147,6 +201,7 @@ def _build_prompt(
     metas: Dict[int, Dict[str, Any]],
     difficulty: int,
     axtree_limit: int,
+    insight_text: Optional[str],
 ) -> List[Dict[str, Any]]:
     builder = pm.get_builder("task_synthesis")
     start_url = nodes.get(path[0]["from"], {}).get("url", "")
@@ -175,7 +230,7 @@ def _build_prompt(
                 },
             }
         )
-    return builder.build_messages(start_url, end_url, path_repr, difficulty)
+    return builder.build_messages(start_url, end_url, path_repr, difficulty, insight_templates=insight_text)
 
 
 def synthesize(
@@ -191,6 +246,9 @@ def synthesize(
     per_depth: int,
     depth_list: Optional[List[int]],
     max_len: Optional[int],
+    site_type: Optional[str],
+    refer_template: Optional[Path],
+    insight_k: int,
 ) -> None:
     pm = PromptManager(prompts_dir=prompts_dir)
     graph = _load_graph(graph_path)
@@ -198,6 +256,9 @@ def synthesize(
     metas = {nid: _load_meta(node_dir, nid) for nid in nodes}
     parent = {nid: n.get("parent_id") for nid, n in nodes.items()}
     edge_lookup = _edge_map(graph)
+    refer_data = _load_refer_templates(refer_template)
+    site = site_type or _infer_site_type(graph.get("root_url", ""))
+    insight_text, insight_struct = _select_insight_templates(site, refer_data, insight_k)
 
     if mode == "depth":
         available_depths = sorted({d for d in (n.get("depth") for n in nodes.values()) if isinstance(d, int) and d > 0})
@@ -230,7 +291,7 @@ def synthesize(
     tasks: List[Dict[str, Any]] = []
     for p in paths:
         path_depth = len(p)
-        messages = _build_prompt(pm, p, nodes, metas, path_depth, axtree_limit)
+        messages = _build_prompt(pm, p, nodes, metas, path_depth, axtree_limit, insight_text if insight_text else None)
         if client:
             resp = client.chat.completions.create(
                 model=client.model,
@@ -261,6 +322,8 @@ def synthesize(
                 "sub_instruction": payload.get("sub_instruction", "") or payload.get("Sub-Instruction", ""),
                 "analysis": payload.get("analysis", "") or payload.get("rationale", ""),
                 "start_url": nodes.get(p[0]["from"], {}).get("url", ""),
+                "site_type": site,
+                "insight_templates": insight_struct,
             }
         )
     _save_tasks(tasks, out_path)
@@ -290,6 +353,9 @@ def main():
     parser.add_argument("--per-depth", type=int, default=3, help="Number of paths to sample per depth (depth mode).")
     parser.add_argument("--depths", type=str, default=None, help="Comma-separated depths to sample (depth mode, defaults to all>0).")
     parser.add_argument("--max-len", type=int, default=0, help="Cap path length (0 to keep full depth).")
+    parser.add_argument("--site-type", choices=["Shopping", "ShoppingAdmin", "GitLab", "Reddit", "Map"], default=None, help="Site type to pick insight templates.")
+    parser.add_argument("--refer-template", default="refer_template.json", help="Path to refer_template.json for insight templates.")
+    parser.add_argument("--insight-k", type=int, default=3, help="Max intents to sample per sub-template.")
     args = parser.parse_args()
 
     node_dir = Path(args.node_dir) if args.node_dir else Path(args.graph).parent / "node_library"
@@ -313,6 +379,9 @@ def main():
         per_depth=args.per_depth,
         depth_list=depth_list,
         max_len=args.max_len if args.max_len > 0 else None,
+        site_type=args.site_type,
+        refer_template=Path(args.refer_template) if args.refer_template else None,
+        insight_k=args.insight_k,
     )
 
 

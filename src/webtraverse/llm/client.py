@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import asyncio
 import logging
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
@@ -53,6 +53,9 @@ class LLMClient:
         self._ensure_client()
         last_err = None
         delay = self.retry_delay
+        chosen_format = response_format if response_format is not None else {"type": "json_object"}
+        if not self._supports_response_format():
+            chosen_format = None
         for attempt in range(self.max_retry + 1):
             try:
                 resp = self._client.chat.completions.create(
@@ -60,7 +63,7 @@ class LLMClient:
                     temperature=self.temperature,
                     max_tokens=self.max_tokens,
                     messages=messages,
-                    response_format=response_format or {"type": "json_object"},
+                    response_format=chosen_format,
                 )
                 self.token_usage.update(getattr(resp, "usage", None))
                 return resp.choices[0].message.content or ""
@@ -68,6 +71,17 @@ class LLMClient:
                 last_err = exc
                 logger.warning("LLMClient call failed (attempt %d/%d): %s", attempt + 1, self.max_retry + 1, exc)
                 if attempt < self.max_retry:
-                    asyncio.sleep(delay)
+                    time.sleep(delay)
                     delay *= 2
         raise last_err or RuntimeError("LLMClient call failed")
+
+    def _supports_response_format(self) -> bool:
+        """
+        Older models (e.g., gpt-4) do not support response_format; skip to avoid 400.
+        """
+        name = (self.model or "").lower()
+        if "gpt-4o" in name or "gpt-5" in name:
+            return True
+        if name.startswith("gpt-4"):
+            return False
+        return False
