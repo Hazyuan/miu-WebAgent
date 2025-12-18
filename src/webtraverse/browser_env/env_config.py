@@ -1,6 +1,10 @@
 # websites domain
 import os
 
+from ..env import load_env
+
+load_env()
+
 REDDIT = os.environ.get("REDDIT", "")
 SHOPPING = os.environ.get("SHOPPING", "")
 SHOPPING_ADMIN = os.environ.get("SHOPPING_ADMIN", "")

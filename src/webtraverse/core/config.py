@@ -13,8 +13,11 @@ from ..drivers import BrowserGymRunner, HttpFetcher, PlaywrightDriver
 from ..pipeline import AnnotationPipeline
 from ..policy import CategoryLLMPolicy, HeuristicPolicy, LLMActionPolicy
 from ..prompts import PromptManager
+from ..env import load_env
 
 logger = logging.getLogger(__name__)
+
+load_env()
 
 
 def _default_paths(base_url: str) -> Tuple[Path, Path]:

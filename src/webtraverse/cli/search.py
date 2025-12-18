@@ -8,9 +8,12 @@ from urllib.parse import urlparse
 
 from ..drivers import BrowserGymRunner
 from ..core.config import AnnotateConfig, DriverConfig, ExploreConfig, PolicyConfig
+from ..env import load_env
 from ..pipeline import ReplayTreeExplorer
 from ..prompts import PromptManager
 from ..scripts.visualize_graph import HTML_TEMPLATE, build_payload, load_graph
+
+load_env()
 
 
 class _ColorFormatter(logging.Formatter):

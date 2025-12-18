@@ -17,6 +17,12 @@ source .venv/bin/activate
 uv sync
 ```
 
+配置环境变量（推荐使用 `.env`）：
+```bash
+cp .env.example .env
+# 按需修改站点 URL、OPENAI_API_KEY 等
+```
+
 ## 快速开始（单阶段）
 ```bash
 uv run webtraverse-search \

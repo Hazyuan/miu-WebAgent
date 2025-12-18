@@ -9,6 +9,10 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
+from ..env import load_env
+
+load_env()
+
 def _get_env(key: str) -> str:
     val = os.environ.get(key, "")
     if not val:

@@ -6,6 +6,10 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
+from ..env import load_env
+
+load_env()
+
 
 def ensure_webarena_env(export_path: Path | None):
     """

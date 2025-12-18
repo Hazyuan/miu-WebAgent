@@ -5,3 +5,4 @@ __pycache__/
 .uv_cache/
 legacy/
 auth/
+.env
