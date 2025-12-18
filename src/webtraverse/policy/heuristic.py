@@ -14,5 +14,5 @@ class HeuristicPolicy:
 
     per_page: int = 6
 
-    def rank(self, page_summary: str, interactions: List[Interaction]) -> List[Interaction]:
+    def rank(self, page_summary: str, interactions: List[Interaction], **_: object) -> List[Interaction]:
         return interactions[: self.per_page]

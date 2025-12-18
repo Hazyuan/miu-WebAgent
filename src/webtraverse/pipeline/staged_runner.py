@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import copy
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -9,10 +10,10 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
 from ..core.config import AnnotateConfig, DriverConfig, ExploreConfig, PolicyConfig
-from ..core import ReplayGraph
+from ..core import ReplayGraph, Deduper
 from .explorer import ReplayTreeExplorer
 from ..prompts import PromptManager
-from .fine_grained import SeedNode, load_seed_graph, select_frontier_diverse, select_all_diverse
+from .fine_grained import SeedNode, load_seed_graph, select_frontier_diverse, select_all_diverse, FineGrainedExplorer
 from ..scripts.visualize_graph import HTML_TEMPLATE, build_payload, load_graph
 
 logger = logging.getLogger(__name__)
@@ -72,6 +73,28 @@ def load_run_config(path: Path, overrides: Optional[List[str]] = None) -> Dict[s
         key, raw_val = item.split("=", 1)
         _set_by_path(cfg, key.strip(), _coerce_value(raw_val.strip()))
     return cfg
+
+
+def _select_stage(
+    config: Dict[str, Any],
+    predicate,
+    missing_message: str,
+) -> Dict[str, Any]:
+    """
+    Build a new config that contains exactly one stage matching the predicate.
+    """
+    run_cfg = config.get("run") or {}
+    stages = run_cfg.get("stages") or []
+    chosen = None
+    for stage in stages:
+        if predicate(stage):
+            chosen = stage
+            break
+    if chosen is None:
+        raise ValueError(missing_message)
+    new_run_cfg = copy.deepcopy(run_cfg)
+    new_run_cfg["stages"] = [copy.deepcopy(chosen)]
+    return {"run": new_run_cfg}
 
 
 def _build_prompt_manager(args: Dict[str, Any]) -> Optional[PromptManager]:
@@ -179,6 +202,10 @@ def _pick_seeds(seed_graph_path: Path, selector: str, limit: int, visit_counts: 
     graph = load_seed_graph(seed_graph_path)
     nodes = graph.get("nodes", [])
     edges = graph.get("edges", [])
+    return _pick_seeds_from_lists(nodes, edges, selector, limit, visit_counts)
+
+
+def _pick_seeds_from_lists(nodes: List[Dict[str, Any]], edges: List[Dict[str, Any]], selector: str, limit: int, visit_counts: Dict[str, int]) -> List[SeedNode]:
     if selector == "frontier_diverse":
         return select_frontier_diverse(nodes, edges, limit, visit_counts)
     if selector == "all_diverse":
@@ -204,12 +231,31 @@ def _pick_seeds(seed_graph_path: Path, selector: str, limit: int, visit_counts: 
     return select_frontier_diverse(nodes, edges, limit, visit_counts)
 
 
+def _graph_to_seed_payload(graph: ReplayGraph, max_depth: Optional[int] = None) -> Dict[str, Any]:
+    nodes: List[Dict[str, Any]] = []
+    for n in graph.nodes.values():
+        if max_depth is not None and n.depth >= max_depth:
+            continue
+        nodes.append(
+            {
+                "node_id": n.node_id,
+                "url": n.url,
+                "storage_state": n.storage_state,
+                "trace": list(n.trace),
+                "depth": n.depth,
+            }
+        )
+    return {"nodes": nodes, "edges": list(graph.edges)}
+
+
 def run_staged(config: Dict[str, Any]) -> None:
     run_cfg = config.get("run") or {}
     stages = run_cfg.get("stages") or []
     if not stages:
         raise ValueError("No stages provided in config.")
     base_url = run_cfg.get("base_url") or ""
+    base_stage_url = base_stage.get("base_url") or base_url
+    fine_stage_url = fine_stage.get("base_url") or base_url
     output_root = run_cfg.get("output_root") or "outputs"
     run_id = run_cfg.get("run_id") or _default_run_id(base_url)
     driver_cfg = run_cfg.get("driver") or {}
@@ -239,6 +285,7 @@ def run_staged(config: Dict[str, Any]) -> None:
             max_nodes=int(stage_explore.get("max_nodes", 96)),
             per_page=int(stage_explore.get("per_page", 8)),
             dedup_mode=stage_explore.get("dedup_mode", "dom"),
+            concurrency=int(stage_explore.get("concurrency", 1)),
             output=str(output_path),
             node_dir=str(node_dir),
             clean_output=False,
@@ -250,11 +297,12 @@ def run_staged(config: Dict[str, Any]) -> None:
             per_page=per_page,
             max_per_category=int(stage_policy.get("max_per_category", 2)),
         )
-        driver = DriverConfig(
+        driver_conf = DriverConfig(
             mode=stage_driver_cfg.get("mode", "http"),
             storage_state=stage_driver_cfg.get("storage_state"),
             timeout_ms=int(stage_driver_cfg.get("timeout_ms", 30000)),
-        ).build(base_url=stage_base_url, auth_dir=Path("auth"))
+        )
+        driver = driver_conf.build(base_url=stage_base_url, auth_dir=Path("auth"))
         policy = policy_cfg.build(prompt_manager=pm_shared)
         annotator = AnnotateConfig(
             enabled=bool(annotate_cfg.get("enabled", False)),
@@ -315,6 +363,8 @@ def run_staged(config: Dict[str, Any]) -> None:
                 node_output_dir=node_dir,
                 annotator=annotator,
                 require_ax_id=True,
+                concurrency=explore_cfg.concurrency,
+                driver_factory=lambda: driver_conf.build(base_url=stage_base_url, auth_dir=Path("auth")),
             )
             graph = explorer.explore(base_url)
             graph.save(output_path)
@@ -328,3 +378,230 @@ def run_staged(config: Dict[str, Any]) -> None:
             _write_graph_html(output_path, stage_dir / "graph.html")
             if hasattr(explorer, "close"):
                 explorer.close()
+
+
+def run_iterative(config: Dict[str, Any]) -> None:
+    """
+    Iterate base (ReplayTreeExplorer) and fine-grained (FineGrainedExplorer) stages
+    until reaching max_total_nodes or hitting iteration count.
+    """
+    run_cfg = config.get("run") or {}
+    stages = run_cfg.get("stages") or []
+    if len(stages) < 2:
+        raise ValueError("Iterative run requires at least two stages (base + fine-grained).")
+    base_stage = None
+    fine_stage = None
+    for stage in stages:
+        if not stage.get("seed_graph") and base_stage is None:
+            base_stage = stage
+        elif fine_stage is None:
+            fine_stage = stage
+    if base_stage is None or fine_stage is None:
+        raise ValueError("Iterative run expects one base stage (no seed_graph) and one fine-grained stage (second stage).")
+
+    base_url = run_cfg.get("base_url") or ""
+    base_stage_url = base_stage.get("base_url") or base_url
+    fine_stage_url = fine_stage.get("base_url") or base_url
+    output_root = run_cfg.get("output_root") or "outputs"
+    run_id = run_cfg.get("run_id") or _default_run_id(base_url)
+    run_root = Path(output_root) / run_id
+    node_dir = run_root / "node_library"
+    iterations = int(run_cfg.get("iterations", 1))
+    max_total_nodes = int(run_cfg.get("max_total_nodes", 0))
+    driver_cfg = run_cfg.get("driver") or {}
+    annotate_cfg = run_cfg.get("annotate") or {}
+    prompts_cfg = run_cfg.get("prompts") or {}
+    pm_shared = _build_prompt_manager(prompts_cfg)
+
+    base_explore_cfg = base_stage.get("explore", {}) or {}
+    base_policy_cfg = base_stage.get("policy", {}) or {}
+    base_driver_cfg = {**driver_cfg, **(base_stage.get("driver") or {})}
+    base_explore = ExploreConfig(
+        base_url=base_stage_url,
+        max_depth=int(base_explore_cfg.get("max_depth", 2)),
+        max_nodes=int(base_explore_cfg.get("max_nodes", 64)),
+        per_page=int(base_explore_cfg.get("per_page", 6)),
+        dedup_mode=base_explore_cfg.get("dedup_mode", "dom"),
+        concurrency=int(base_explore_cfg.get("concurrency", 1)),
+        output=str(run_root / "outward_graph.json"),
+        node_dir=str(node_dir),
+        clean_output=False,
+    )
+    base_policy = PolicyConfig(
+        name=base_policy_cfg.get("name", "category-llm"),
+        model=base_policy_cfg.get("model", "gpt-4o-mini"),
+        per_page=base_explore.per_page,
+        max_per_category=int(base_policy_cfg.get("max_per_category", 2)),
+    ).build(prompt_manager=pm_shared)
+    base_driver_conf = DriverConfig(
+        mode=base_driver_cfg.get("mode", "http"),
+        storage_state=base_driver_cfg.get("storage_state"),
+        timeout_ms=int(base_driver_cfg.get("timeout_ms", 30000)),
+    )
+    annotator = AnnotateConfig(
+        enabled=bool(annotate_cfg.get("enabled", False)),
+        prompts_dir=prompts_cfg.get("prompts_dir", "src/webtraverse/prompts/templates"),
+        prompt_overrides=prompts_cfg.get("prompt_overrides"),
+        prompt_site=prompts_cfg.get("prompt_site"),
+        model=annotate_cfg.get("model"),
+        fallback_model=base_policy_cfg.get("model", "gpt-4o-mini"),
+    ).build()
+
+    fine_explore_cfg = fine_stage.get("explore", {}) or {}
+    fine_policy_cfg = fine_stage.get("policy", {}) or {}
+    fine_driver_cfg = {**driver_cfg, **(fine_stage.get("driver") or {})}
+    fine_policy = PolicyConfig(
+        name=fine_policy_cfg.get("name", "llm_action"),
+        model=fine_policy_cfg.get("model", "gpt-4o-mini"),
+        per_page=int(fine_explore_cfg.get("per_node", fine_explore_cfg.get("per_page", 4))),
+        max_per_category=int(fine_policy_cfg.get("max_per_category", 2)),
+    ).build(prompt_manager=pm_shared)
+    fine_driver_conf = DriverConfig(
+        mode=fine_driver_cfg.get("mode", "http"),
+        storage_state=fine_driver_cfg.get("storage_state"),
+        timeout_ms=int(fine_driver_cfg.get("timeout_ms", 30000)),
+    )
+
+    base_deduper = Deduper(dedup_mode=base_explore.dedup_mode)
+    fine_deduper = Deduper(dedup_mode=fine_explore_cfg.get("dedup_mode", "axtree"))
+    graph: Optional[ReplayGraph] = None
+    start_graph_path = run_cfg.get("seed_graph") or fine_stage.get("seed_graph") or base_stage.get("seed_graph")
+    if start_graph_path:
+        try:
+            graph = ReplayGraph.from_dict(load_seed_graph(Path(start_graph_path)))
+            logger.info("Loaded starting graph from %s", start_graph_path)
+        except Exception as exc:
+            logger.warning("Failed to load starting graph %s: %s", start_graph_path, exc)
+
+    visit_counts: Dict[str, int] = {}
+
+    for i in range(iterations):
+        current_nodes = len(graph.nodes) if graph else 0
+        if max_total_nodes and current_nodes >= max_total_nodes:
+            logger.info("Reached max_total_nodes=%d; stopping iterations.", max_total_nodes)
+            break
+
+        iter_dir = run_root / f"iter_{i + 1}"
+
+        # --- Base stage ---
+        base_stage_dir = iter_dir / (base_stage.get("name") or "base")
+        base_stage_dir.mkdir(parents=True, exist_ok=True)
+        base_output_path = base_stage_dir / "outward_graph.json"
+        base_limit = current_nodes + base_explore.max_nodes
+        if max_total_nodes:
+            base_limit = min(base_limit, max_total_nodes)
+        driver = base_driver_conf.build(base_url=base_stage_url, auth_dir=Path("auth"))
+        base_explorer = ReplayTreeExplorer(
+            driver=driver,
+            policy=base_policy,
+            deduper=base_deduper,
+            dedup_mode=base_explore.dedup_mode,
+            max_depth=base_explore.max_depth,
+            max_nodes=base_limit,
+            per_page=base_explore.per_page,
+            node_output_dir=node_dir,
+            annotator=annotator,
+            require_ax_id=True,
+            concurrency=base_explore.concurrency,
+            driver_factory=lambda: base_driver_conf.build(base_url=base_stage_url, auth_dir=Path("auth")),
+            phase="base",
+        )
+        if graph is None:
+            graph = base_explorer.explore(base_stage_url)
+        else:
+            payload = _graph_to_seed_payload(graph, max_depth=base_explore.max_depth)
+            seed_limit = int(base_stage.get("seed_limit", base_explore.per_page * 2))
+            selector = base_stage.get("seed_selector", "frontier_diverse")
+            seeds = _pick_seeds_from_lists(payload["nodes"], payload["edges"], selector, seed_limit, visit_counts)
+            frontier_ids = [s.source_node_id for s in seeds if s.source_node_id in graph.nodes]
+            if not frontier_ids:
+                frontier_ids = [n.node_id for n in graph.nodes.values() if n.depth < base_explore.max_depth]
+            graph = base_explorer.explore_from_frontier(base_stage_url, graph, frontier_ids)
+        graph.save(base_output_path)
+        _persist_stage_outputs(
+            stage_dir=base_stage_dir,
+            stage_name=base_stage.get("name", "base"),
+            graph=graph,
+            policy=base_policy,
+            explorer=base_explorer,
+        )
+        _write_graph_html(base_output_path, base_stage_dir / "graph.html")
+        visit_counts.update(base_explorer.visit_counts)
+        if hasattr(base_explorer, "close"):
+            base_explorer.close()
+        if max_total_nodes and len(graph.nodes) >= max_total_nodes:
+            logger.info("Reached max_total_nodes after base stage in iter %d", i + 1)
+            break
+
+        # --- Fine-grained stage ---
+        fine_stage_dir = iter_dir / (fine_stage.get("name") or "fine_grained")
+        fine_stage_dir.mkdir(parents=True, exist_ok=True)
+        fine_output_path = fine_stage_dir / "outward_graph.json"
+        fine_limit = len(graph.nodes) + int(fine_explore_cfg.get("max_nodes", 64))
+        if max_total_nodes:
+            fine_limit = min(fine_limit, max_total_nodes)
+        fine_driver = fine_driver_conf.build(base_url=fine_stage_url, auth_dir=Path("auth"))
+        fine_explorer = FineGrainedExplorer(
+            driver=fine_driver,
+            policy=fine_policy,
+            deduper=fine_deduper,
+            max_depth=int(fine_explore_cfg.get("max_depth", 1)),
+            max_nodes=fine_limit,
+            per_node=int(fine_explore_cfg.get("per_node", fine_explore_cfg.get("per_page", 4))),
+            node_output_dir=node_dir,
+            prompt_log_path=fine_stage_dir / "prompts.jsonl",
+        )
+        fine_seed_limit = int(fine_stage.get("seed_limit", fine_explore_cfg.get("seed_limit", 32)))
+        fine_selector = fine_stage.get("seed_selector", "frontier_diverse")
+        payload = _graph_to_seed_payload(graph, max_depth=None)
+        seeds = _pick_seeds_from_lists(payload["nodes"], payload["edges"], fine_selector, fine_seed_limit, visit_counts)
+        graph = fine_explorer.explore_from_seeds(fine_stage_url, seeds, str(base_output_path), base_graph=graph)
+        graph.save(fine_output_path)
+        _persist_stage_outputs(
+            stage_dir=fine_stage_dir,
+            stage_name=fine_stage.get("name", "fine_grained"),
+            graph=graph,
+            policy=fine_policy,
+            explorer=fine_explorer,
+            selection_meta={
+                "strategy": fine_selector,
+                "seed_limit": fine_seed_limit,
+                "seed_count": len(seeds),
+            },
+            url_state_index=fine_explorer.url_state_index,
+        )
+        visit_counts.update(fine_explorer.visit_counts)
+        _write_graph_html(fine_output_path, fine_stage_dir / "graph.html")
+        if hasattr(fine_explorer, "close"):
+            fine_explorer.close()
+        if max_total_nodes and len(graph.nodes) >= max_total_nodes:
+            logger.info("Reached max_total_nodes=%d; stopping at end of iter %d", max_total_nodes, i + 1)
+            break
+    if graph:
+        final_path = run_root / "outward_graph.json"
+        graph.save(final_path)
+        _write_graph_html(final_path, run_root / "graph.html")
+
+
+def run_base_stage(config: Dict[str, Any]) -> None:
+    """
+    Execute only the base (non-seed) stage described in the config.
+    """
+    filtered = _select_stage(
+        config,
+        predicate=lambda s: not s.get("seed_graph"),
+        missing_message="No base stage found (expected a stage without seed_graph).",
+    )
+    run_staged(filtered)
+
+
+def run_fine_grained_stage(config: Dict[str, Any]) -> None:
+    """
+    Execute only the fine-grained stage (requires seed_graph) described in the config.
+    """
+    filtered = _select_stage(
+        config,
+        predicate=lambda s: bool(s.get("seed_graph")),
+        missing_message="No fine-grained stage found (expected a stage with seed_graph).",
+    )
+    run_staged(filtered)

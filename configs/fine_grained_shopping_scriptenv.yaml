@@ -4,7 +4,7 @@ run:
   run_id: "shopping_fine_grained"
   driver:
     mode: scriptenv
-    storage_state: /Users/hzy/Documents/codes/test/.auth/shopping_state.json
+    storage_state:  "/Users/houshuyang/Desktop/Muhan Lab/miu-WebAgent/auth/shopping_state.json"
     timeout_ms: 120000
   prompts:
     prompts_dir: src/webtraverse/prompts/templates
@@ -24,4 +24,4 @@ run:
         dedup_mode: axtree
       policy:
         name: llm_action
-        model: gpt-4o-mini
+        model: gpt-4

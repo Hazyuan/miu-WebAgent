@@ -42,7 +42,11 @@ class CategoryLLMPolicy:
         if not interactions:
             return []
 
-        prompt_messages = self._build_messages(page_summary, interactions)
+        phase = ""
+        if selection_context and isinstance(selection_context, dict):
+            phase = selection_context.get("phase") or ""
+
+        prompt_messages = self._build_messages(page_summary, interactions, phase=phase)
         try:
             logger.info(
                 "CategoryLLMPolicy invoking model=%s with %d interactions (per_page=%d, max_per_category=%d)",
@@ -87,7 +91,7 @@ class CategoryLLMPolicy:
         )
         return resp_text
 
-    def _build_messages(self, page_summary: str, interactions: List[Interaction]) -> list:
+    def _build_messages(self, page_summary: str, interactions: List[Interaction], phase: str = "") -> list:
         builder = self.prompt_builder or CategorySelectionPromptBuilder()
         payload = [
             {
@@ -98,7 +102,7 @@ class CategoryLLMPolicy:
             }
             for inter in interactions
         ]
-        return builder.build_messages(page_summary, payload, self.per_page, self.max_per_category)
+        return builder.build_messages(page_summary, payload, self.per_page, self.max_per_category, phase=phase)
 
     def _parse_indexes(self, raw: str, n: int) -> List[Tuple[int, str]]:
         try:

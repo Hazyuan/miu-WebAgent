@@ -180,7 +180,7 @@ class PageTasksPromptBuilder(BasePromptBuilder):
 
 class CategorySelectionPromptBuilder(BasePromptBuilder):
     """
-    Build messages for element分类+限流（CategoryLLMPolicy 使用）。
+    Build messages for element categorization + sampling (used by CategoryLLMPolicy).
     """
 
     def system_message(self) -> str:
@@ -188,36 +188,39 @@ class CategorySelectionPromptBuilder(BasePromptBuilder):
             return self.system_override
         return dedent(
             """\
-            你是网页探索代理的动作规划器，需要在“覆盖多样入口”与“避免重复”之间平衡地选择有限交互。
-            目标：在 budget 内挑选能扩展探索范围的代表性元素。
-            硬性约束：
-            - 总返回索引数 <= per_page，且每个 category 的 indexes 数量 <= max_per_category。
-            - 必须输出合法 JSON：{"selection": [{"category": "...", "indexes": [int, ...]}, ...]}，无额外文本。
-            选择优先级（从高到低）：
-            1) 会导航到新页面/新功能的入口（主页/目录/详情/配置/管理/搜索/过滤/登录/账户/设置）。
-            2) 可展开更多内容或切换视图的控件（Tab/下拉/分页/筛选）。
-            3) 仅在当前页提交数据但不跳转的按钮（低优先）。
-            4) 明显重复或同质项仅保留代表样本。
-            降低/过滤：
-            - 避免大量同质商品/CTA（如重复“加入购物车/愿望单”）。
-            - 跳过无意义或空文本的元素。
-            - 非站内或无 target 的弱导航优先级降低。
+            You plan actions for a web exploration agent with a small action space:
+            - Allowed actions: click [id] (trigger/visit) and type [id] [content] (fill text).
+            - Choose only from the provided candidates; stay within per_page and per-category limits.
+
+            Use the stage hint:
+            - base/url stage: favor actions that open meaningful, distinct URLs (new sections/pages).
+            - fine-grained stage: favor in-page controls that change state/AXTree without URL changes (tabs, dropdowns, expanders, filters).
+
+            Output JSON only: {"selection": [{"category": "...", "indexes": [int, ...]}, ...]}.
             """
         )
 
-    def build_messages(self, page_summary: str, interactions: List[Dict[str, str]], per_page: int, max_per_category: int) -> List[Dict[str, Any]]:
+    def build_messages(
+        self,
+        page_summary: str,
+        interactions: List[Dict[str, str]],
+        per_page: int,
+        max_per_category: int,
+        phase: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
         sys = {"role": "system", "content": [{"type": "text", "text": self.system_message()}]}
+        stage_note = "fine-grained (in-page state exploration)" if (phase or "").lower().startswith("fine") else "base/url (push to new URLs)"
         lines = []
-        lines.append(f"当前页摘要: {page_summary or 'N/A'}")
-        lines.append("候选交互列表 (index, type, text, selector, target_url):")
+        lines.append(f"Stage hint: {stage_note}")
+        lines.append(f"Current page: {page_summary or 'N/A'}")
+        lines.append("Candidates (index, type, text, selector, target_url):")
         for idx, inter in enumerate(interactions):
             lines.append(
                 f"[{idx}] type={inter.get('action_type')} text='{inter.get('description')}' selector='{inter.get('selector')}' target_url='{inter.get('target_url')}'"
             )
         lines.append(
-            f"请输出 JSON，字段 selection=[{{category: 字符串, indexes: [int, ...]}}]；每个 category 的 indexes 数量 <= {max_per_category}，总返回数 <= {per_page}。"
+            f"Return JSON selection with per-category count <= {max_per_category} and total count <= {per_page} (0-based indexes)."
         )
-        lines.append("请确保 JSON 可被机器解析，不要额外解释。")
         user = {"role": "user", "content": [{"type": "text", "text": "\n".join(lines)}]}
         return [sys, user]
 
@@ -232,8 +235,10 @@ class ActionSelectionPromptBuilder(BasePromptBuilder):
             return self.system_override
         return dedent(
             """\
-            You are an expert web exploration planner. Your goal is to expand coverage and discover new states.
-            You MUST choose from the provided candidate list only.
+            You are an expert web exploration planner. Use ONLY the provided candidate actions:
+            - click [id] (trigger/open an element)
+            - type [id] [content] (fill text)
+
             Output JSON only: {"indexes":[...], "rationale":"..."}.
 
             Priorities (high -> low):
@@ -257,10 +262,14 @@ class ActionSelectionPromptBuilder(BasePromptBuilder):
         selection_context: Dict[str, Any],
         top_k: int,
         axtree_text: Optional[str] = None,
+        phase: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         sys = {"role": "system", "content": [{"type": "text", "text": self.system_message()}]}
         lines = []
         lines.append(f"Current URL: {page_url}")
+        if phase:
+            phase_desc = "fine-grained (prefer in-page state change even if URL stays the same)" if phase.lower().startswith("fine") else "base/url (prefer navigation to new URLs/sections)"
+            lines.append(f"Stage hint: {phase_desc}")
         if node_trace:
             lines.append("Action trace:")
             lines.extend([f"- {step}" for step in node_trace[-6:]])

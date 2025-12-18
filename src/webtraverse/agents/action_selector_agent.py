@@ -36,6 +36,7 @@ class ActionSelectorAgent:
         selection_context: Optional[Dict[str, Any]],
         axtree_text: Optional[str],
         top_k: int,
+        phase: Optional[str] = None,
     ) -> List[int]:
         builder = self._get_builder()
         messages = builder.build_messages(
@@ -45,6 +46,7 @@ class ActionSelectorAgent:
             selection_context=selection_context or {},
             axtree_text=axtree_text,
             top_k=top_k,
+            phase=phase,
         )
         self.last_prompt_messages = messages
         raw = self.llm_client.chat(messages=messages, response_format={"type": "json_object"})

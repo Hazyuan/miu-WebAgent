@@ -262,6 +262,7 @@ class ExploreConfig:
     max_nodes: int = 96
     per_page: int = 8
     dedup_mode: str = "dom"
+    concurrency: int = 1
     output: Optional[str] = None
     node_dir: Optional[str] = None
     clean_output: bool = False
@@ -282,6 +283,7 @@ class ExploreConfig:
             max_nodes=args.max_nodes,
             per_page=args.per_page,
             dedup_mode=args.dedup_mode,
+            concurrency=args.concurrency,
             output=args.output,
             node_dir=args.node_dir,
             clean_output=bool(args.clean_output),

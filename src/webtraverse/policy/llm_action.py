@@ -43,6 +43,9 @@ class LLMActionPolicy:
         if not interactions:
             return []
         self._ensure_agent()
+        phase = ""
+        if selection_context and isinstance(selection_context, dict):
+            phase = selection_context.get("phase") or ""
         payload = [
             {
                 "action_type": inter.action_type,
@@ -66,6 +69,7 @@ class LLMActionPolicy:
             selection_context=selection_context or {},
             axtree_text=axtree_text,
             top_k=self.per_page,
+            phase=phase,
         )
         self.last_prompt_messages = self.agent.last_prompt_messages
         self.last_raw_response = self.agent.last_raw_response

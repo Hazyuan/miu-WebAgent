@@ -61,6 +61,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-depth", type=int, default=4, help="Maximum depth to explore.")
     parser.add_argument("--max-nodes", type=int, default=96, help="Maximum number of nodes in the graph.")
     parser.add_argument("--per-page", type=int, default=8, help="Number of actions per page.")
+    parser.add_argument("--concurrency", type=int, default=1, help="Number of explorer workers (per-node expansion) to run in parallel.")
     parser.add_argument("--output", default=None, help="Where to write the graph JSON. Default is auto under outputs/<site>_<timestamp>/outward_graph.json.")
     parser.add_argument("--node-dir", default=None, help="Directory to store per-node artifacts (meta + page HTML). Default is auto under outputs/<site>_<timestamp>/node_library.")
     parser.add_argument("--clean-output", action="store_true", help="Remove the auto output directory before running (only applies when using default paths).")
@@ -158,6 +159,8 @@ def main():
         node_output_dir=node_dir,
         annotator=annotator,
         require_ax_id=not args.allow_no_ax_id,
+        concurrency=explore_cfg.concurrency,
+        driver_factory=lambda: driver_cfg.build(base_url=args.base_url, auth_dir=auth_dir),
     )
     graph = explorer.explore(args.base_url)
     graph.save(output_path)
@@ -181,6 +184,7 @@ def _persist_aux_outputs(output_path: Path, graph, policy, explorer):
         nodes_path = base_dir / "nodes.jsonl"
         edges_path = base_dir / "edges.jsonl"
         stats_path = base_dir / "outward_stats.json"
+        stats_alias_path = base_dir / "stats.json"
         db_status_path = base_dir / "db_status.json"
 
         with nodes_path.open("w", encoding="utf-8") as f:
@@ -205,8 +209,11 @@ def _persist_aux_outputs(output_path: Path, graph, policy, explorer):
             "max_depth": max(n.depth for n in graph.nodes.values()) if graph.nodes else 0,
             "gpt_usage": gpt_usage,
             "selection_state": str(getattr(explorer, "selection_state_path", "")),
+            "interrupted": bool(getattr(explorer, "_interrupted", False)),
         }
         stats_path.write_text(json.dumps(stats, indent=2), encoding="utf-8")
+        # also emit stats.json for compatibility with staged outputs
+        stats_alias_path.write_text(json.dumps(stats, indent=2), encoding="utf-8")
         db_status = {
             "status_counts": {"total": len(graph.nodes)},
             "avg_depth_per_traj": {"total": avg_depth},

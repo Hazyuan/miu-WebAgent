@@ -1,0 +1,47 @@
+run:
+  run_id: shopping_scriptenv_iter
+  base_url: "http://52.15.66.76:7770/"
+  output_root: outputs
+  iterations: 3              # number of base+fine loops
+  max_total_nodes: 200       # global cap across loops (0 disables cap)
+
+  driver:
+    mode: scriptenv
+    storage_state: "/Users/houshuyang/Desktop/Muhan Lab/miu-WebAgent/auth/shopping_state.json"
+    timeout_ms: 120000
+
+  prompts:
+    prompts_dir: src/webtraverse/prompts/templates
+    prompt_overrides: null
+    prompt_site: null
+
+  annotate:
+    enabled: false
+
+  stages:
+    # 1) Base (URL-expanding) stage
+    - name: base
+      explore:
+        max_depth: 3
+        max_nodes: 4        # per iteration cap for new nodes in base stage
+        per_page: 8
+        dedup_mode: both
+        concurrency: 1
+      policy:
+        name: category-llm
+        model: gpt-4o-mini
+        max_per_category: 2
+
+    # 2) Fine-grained (in-page AXTree) stage
+    - name: fine_grained
+      seed_selector: frontier_diverse
+      seed_limit: 32
+      explore:
+        max_depth: 1
+        max_nodes: 4        # per iteration cap for new nodes in fine stage
+        per_node: 4
+        dedup_mode: axtree
+      policy:
+        name: llm_action
+        model: gpt-4o-mini
+        max_per_category: 2

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import logging
+import queue
+import threading
 from collections import deque, defaultdict
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlparse
 
 from ..core import Deduper, ReplayGraph, canonicalize_url, fingerprint_dom
@@ -33,6 +35,9 @@ class ReplayTreeExplorer:
         node_output_dir: Optional[Path] = None,
         annotator: Optional[AnnotationPipeline] = None,
         require_ax_id: bool = False,
+        concurrency: int = 1,
+        driver_factory: Optional[Callable[[], Any]] = None,
+        phase: str = "base",
     ):
         self.driver = driver
         self.policy = policy
@@ -43,38 +48,129 @@ class ReplayTreeExplorer:
         self.node_output_dir = node_output_dir
         self.annotator = annotator
         self.require_ax_id = require_ax_id
+        self.concurrency = max(1, concurrency)
+        self.driver_factory = driver_factory
+        self.phase = phase
         self._artifact_writer = NodeArtifactWriter(node_output_dir)
         self.visit_counts = defaultdict(int)
         self.explored_hashes: set[tuple[str, str]] = set()
         self.unclickable_hashes: set[tuple[str, str]] = set()
         base_dir = node_output_dir.parent if isinstance(node_output_dir, Path) else Path("outputs")
         self.selection_state_path = base_dir / "selection_state.json"
+        self._state_lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._driver_local = threading.local()
+        self._drivers_lock = threading.Lock()
+        self._all_drivers: set[Any] = set()
+        # ensure main driver is tracked for cleanup when using a pool
+        self._all_drivers.add(self.driver)
+        self._interrupted = False
         self._load_selection_state()
 
+    def _get_driver(self):
+        """
+        Return a thread-local driver. When concurrency>1, uses driver_factory to
+        create per-thread drivers; otherwise reuses the single driver.
+        """
+        if self.concurrency <= 1:
+            return self.driver
+        if not self.driver_factory:
+            raise RuntimeError("driver_factory is required when concurrency>1")
+        drv = getattr(self._driver_local, "driver", None)
+        if drv is None:
+            drv = self.driver_factory()
+            self._driver_local.driver = drv
+            with self._drivers_lock:
+                self._all_drivers.add(drv)
+        return drv
+
+    def _close_all_drivers(self):
+        seen = set()
+        with self._drivers_lock:
+            drivers = list(self._all_drivers)
+        for drv in drivers:
+            if drv in seen:
+                continue
+            seen.add(drv)
+            try:
+                drv.close()
+            except Exception:
+                pass
+
+    def _snapshot_selection_context(self, node, axtree_text: Optional[str]) -> Dict[str, Any]:
+        with self._state_lock:
+            context = {
+                "unclickable_hashes": list(self.unclickable_hashes),
+                "explored_hashes": list(self.explored_hashes),
+                "visit_counts": dict(self.visit_counts),
+                "node_trace": list(node.trace),
+            }
+        if axtree_text:
+            context["axtree_text"] = axtree_text
+        return context
     def explore(self, base_url: str) -> ReplayGraph:
-        logger.info("Starting exploration from base_url=%s max_depth=%d max_nodes=%d per_page=%d", base_url, self.max_depth, self.max_nodes, self.per_page)
+        logger.info(
+            "Starting exploration from base_url=%s max_depth=%d max_nodes=%d per_page=%d concurrency=%d",
+            base_url,
+            self.max_depth,
+            self.max_nodes,
+            self.per_page,
+            self.concurrency,
+        )
+        self._stop_event.clear()
+        self._interrupted = False
         allowed_host = urlparse(base_url).netloc
         graph = ReplayGraph(root_url=base_url)
-        root_obs = self.driver.reset(base_url)
-        self.visit_counts[canonicalize_url(root_obs.url)] += 1
+        try:
+            root_id = self._init_root_node(graph, base_url)
+            if self.concurrency > 1:
+                self._explore_parallel(graph, allowed_host, root_id)
+            else:
+                self._explore_sequential(graph, allowed_host, root_id)
+        except KeyboardInterrupt:
+            self._interrupted = True
+            self._stop_event.set()
+            logger.warning("Exploration interrupted by user; saving partial graph with %d nodes.", len(graph.nodes))
+        finally:
+            logger.info("Finished exploration: %d nodes, %d edges", len(graph.nodes), len(graph.edges))
+            self._save_selection_state()
+            if hasattr(self.policy, "call_count"):
+                prompt_tokens = getattr(self.policy, "total_prompt_tokens", 0)
+                completion_tokens = getattr(self.policy, "total_completion_tokens", 0)
+                cost = self._estimate_cost(getattr(self.policy, "model", ""), prompt_tokens, completion_tokens)
+                logger.info(
+                    "LLM policy stats: calls=%s \033[36mprompt_tokens=%s completion_tokens=%s\033[0m \033[35mest_cost=$%.4f\033[0m",
+                    getattr(self.policy, "call_count", "N/A"),
+                    prompt_tokens,
+                    completion_tokens,
+                    cost,
+                )
+            self._close_all_drivers()
+        return graph
+
+    def _init_root_node(self, graph: ReplayGraph, base_url: str) -> int:
+        driver = self._get_driver()
+        root_obs = driver.reset(base_url)
+        with self._state_lock:
+            self.visit_counts[canonicalize_url(root_obs.url)] += 1
+            root_dom = self._fingerprint_obs(root_obs)
+            self.deduper.mark(base_url, root_dom)
+            root_id = graph.add_node(
+                url=canonicalize_url(root_obs.url),
+                dom_hash=root_dom,
+                depth=0,
+                parent_id=None,
+                action_from_parent=None,
+                storage_state=root_obs.storage_state,
+                trace=[],
+                metadata={
+                    "ax_nodes_count": len(getattr(root_obs, "ax_nodes", []) or []),
+                    "valid_actions": [],
+                    "qa": [],
+                },
+            )
         logger.info("Reset done url=%s", root_obs.url)
         logger.info("Root HTML length: %d", len(root_obs.html or ""))
-        root_dom = self._fingerprint_obs(root_obs)
-        self.deduper.mark(base_url, root_dom)
-        root_id = graph.add_node(
-            url=canonicalize_url(root_obs.url),
-            dom_hash=root_dom,
-            depth=0,
-            parent_id=None,
-            action_from_parent=None,
-            storage_state=root_obs.storage_state,
-            trace=[],
-            metadata={
-                "ax_nodes_count": len(getattr(root_obs, "ax_nodes", []) or []),
-                "valid_actions": [],
-                "qa": [],
-            },
-        )
         if self.annotator:
             try:
                 node_payload = {"url": graph.nodes[root_id].url, **graph.nodes[root_id].metadata}
@@ -87,62 +183,158 @@ class ReplayTreeExplorer:
             except Exception as exc:
                 logger.warning("Annotation failed for root node: %s", exc)
         self._artifact_writer.persist_node(root_id, graph.nodes[root_id], root_obs)
+        return root_id
 
-        frontier = deque([root_id])
-        while frontier and len(graph.nodes) < self.max_nodes:
-            node_id = frontier.popleft()
-            node = graph.nodes[node_id]
-            if node.depth >= self.max_depth:
-                continue
-
-            page_obs = self.driver.restore(node.url, node.storage_state)
-            self.visit_counts[canonicalize_url(page_obs.url)] += 1
-            logger.info("Exploring node_id=%d depth=%d url=%s", node.node_id, node.depth, node.url)
-            logger.info("Page HTML length: %d", len(page_obs.html or ""))
-
-            interactions = self._collect_interactions(node, page_obs)
-            if len(interactions) == 0:
-                self._dump_debug_html(node, page_obs)
-                continue
-
-            ranked = self._rank_and_sample(node, interactions, getattr(page_obs, "ax_tree_text", None))
-
-            taken = 0
-            for interaction in ranked:
-                if taken >= self.per_page:
-                    break
-                child_id = self._execute_and_record(graph, node, interaction, allowed_host)
-                if child_id is not None:
-                    frontier.append(child_id)
-                    taken += 1
-
-            # reset to current node before exploring the next sibling branch
-            self.driver.restore(node.url, node.storage_state)
-
-        logger.info("Finished exploration: %d nodes, %d edges", len(graph.nodes), len(graph.edges))
-        self._save_selection_state()
-        if hasattr(self.policy, "call_count"):
-            prompt_tokens = getattr(self.policy, "total_prompt_tokens", 0)
-            completion_tokens = getattr(self.policy, "total_completion_tokens", 0)
-            cost = self._estimate_cost(getattr(self.policy, "model", ""), prompt_tokens, completion_tokens)
-            logger.info(
-                "LLM policy stats: calls=%s \033[36mprompt_tokens=%s completion_tokens=%s\033[0m \033[35mest_cost=$%.4f\033[0m",
-                getattr(self.policy, "call_count", "N/A"),
-                prompt_tokens,
-                completion_tokens,
-                cost,
-            )
-        self.driver.close()
+    def explore_from_frontier(self, base_url: str, graph: ReplayGraph, frontier_node_ids: List[int]) -> ReplayGraph:
+        """
+        Continue exploration on an existing graph from provided frontier node ids.
+        """
+        logger.info(
+            "Continuing exploration from %d frontier nodes (current_nodes=%d)",
+            len(frontier_node_ids),
+            len(graph.nodes),
+        )
+        self._stop_event.clear()
+        self._interrupted = False
+        allowed_host = urlparse(base_url).netloc
+        self._warm_deduper(graph)
+        frontier = deque([nid for nid in frontier_node_ids if nid in graph.nodes])
+        try:
+            while frontier and len(graph.nodes) < self.max_nodes and not self._stop_event.is_set():
+                node_id = frontier.popleft()
+                node = graph.nodes[node_id]
+                children = self._explore_node(graph, node, allowed_host, driver=self.driver)
+                frontier.extend(children)
+        except KeyboardInterrupt:
+            self._stop_event.set()
+            self._interrupted = True
+            logger.warning("Seeded exploration interrupted; partial graph will be flushed.")
+        finally:
+            logger.info("Finished exploration: %d nodes, %d edges", len(graph.nodes), len(graph.edges))
+            self._save_selection_state()
+            if hasattr(self.policy, "call_count"):
+                prompt_tokens = getattr(self.policy, "total_prompt_tokens", 0)
+                completion_tokens = getattr(self.policy, "total_completion_tokens", 0)
+                cost = self._estimate_cost(getattr(self.policy, "model", ""), prompt_tokens, completion_tokens)
+                logger.info(
+                    "LLM policy stats: calls=%s \033[36mprompt_tokens=%s completion_tokens=%s\033[0m \033[35mest_cost=$%.4f\033[0m",
+                    getattr(self.policy, "call_count", "N/A"),
+                    prompt_tokens,
+                    completion_tokens,
+                    cost,
+                )
+            self._close_all_drivers()
         return graph
+
+    def _explore_sequential(self, graph: ReplayGraph, allowed_host: str, root_id: int) -> None:
+        frontier = deque([root_id])
+        try:
+            while frontier and len(graph.nodes) < self.max_nodes and not self._stop_event.is_set():
+                node_id = frontier.popleft()
+                node = graph.nodes[node_id]
+                children = self._explore_node(graph, node, allowed_host, driver=self.driver)
+                frontier.extend(children)
+        except KeyboardInterrupt:
+            self._stop_event.set()
+            self._interrupted = True
+            logger.warning("Sequential exploration interrupted; partial graph will be flushed.")
+
+    def _explore_parallel(self, graph: ReplayGraph, allowed_host: str, root_id: int) -> None:
+        frontier: queue.Queue = queue.Queue()
+        frontier.put(root_id)
+
+        def worker():
+            driver = self._get_driver()
+            while not self._stop_event.is_set():
+                try:
+                    node_id = frontier.get(timeout=0.2)
+                except queue.Empty:
+                    if self._stop_event.is_set() and frontier.empty():
+                        break
+                    continue
+                try:
+                    if self._stop_event.is_set():
+                        continue
+                    node = graph.nodes.get(node_id)
+                    if node is None:
+                        continue
+                    children = self._explore_node(graph, node, allowed_host, driver=driver)
+                    for cid in children:
+                        frontier.put(cid)
+                finally:
+                    frontier.task_done()
+
+        workers = []
+        try:
+            for _ in range(self.concurrency):
+                t = threading.Thread(target=worker, daemon=True)
+                t.start()
+                workers.append(t)
+
+            frontier.join()
+        except KeyboardInterrupt:
+            self._stop_event.set()
+            self._interrupted = True
+            logger.warning("Parallel exploration interrupted; draining queue and stopping workers.")
+        finally:
+            self._stop_event.set()
+            # Drain any remaining tasks to unblock joiners.
+            while not frontier.empty():
+                try:
+                    frontier.get_nowait()
+                    frontier.task_done()
+                except queue.Empty:
+                    break
+            for t in workers:
+                t.join(timeout=1.0)
+
+    def _explore_node(self, graph: ReplayGraph, node, allowed_host: str, driver) -> List[int]:
+        if self._stop_event.is_set() or node.depth >= self.max_depth:
+            return []
+
+        page_obs = driver.restore(node.url, node.storage_state)
+        with self._state_lock:
+            self.visit_counts[canonicalize_url(page_obs.url)] += 1
+        logger.info("Exploring node_id=%d depth=%d url=%s", node.node_id, node.depth, node.url)
+        logger.info("Page HTML length: %d", len(page_obs.html or ""))
+
+        interactions = self._collect_interactions(node, page_obs)
+        if len(interactions) == 0:
+            self._dump_debug_html(node, page_obs)
+            return []
+
+        ranked = self._rank_and_sample(node, interactions, getattr(page_obs, "ax_tree_text", None))
+        children: List[int] = []
+        taken = 0
+        for interaction in ranked:
+            if self._stop_event.is_set():
+                break
+            if taken >= self.per_page:
+                break
+            child_id = self._execute_and_record(graph, node, interaction, allowed_host, driver=driver)
+            if child_id is not None:
+                children.append(child_id)
+                taken += 1
+            if len(graph.nodes) >= self.max_nodes:
+                self._stop_event.set()
+                break
+
+        try:
+            driver.restore(node.url, node.storage_state)
+        except Exception:
+            pass
+        return children
 
     def _mark_unclickable(self, url: str, interaction: Interaction):
         spec = ActionSpec.from_interaction(interaction)
         h = (canonicalize_url(url), spec.to_edge_label())
-        self.unclickable_hashes.add(h)
+        with self._state_lock:
+            self.unclickable_hashes.add(h)
 
     def _mark_explored(self, url: str, spec: ActionSpec):
         h = (canonicalize_url(url), spec.to_edge_label())
-        self.explored_hashes.add(h)
+        with self._state_lock:
+            self.explored_hashes.add(h)
 
     def _collect_interactions(self, node, page_obs) -> List[Interaction]:
         extra_props = getattr(page_obs, "extra_props", None)
@@ -187,6 +379,7 @@ class ReplayTreeExplorer:
                     logger.info("Filtered interactions by ax_id: %d -> %d", before, len(interactions))
                 else:
                     logger.warning("AX nodes missing; skip ax_id filter to avoid dropping all interactions.")
+        interactions = [i for i in interactions if getattr(i, "action_type", None) in ("click", "type")]
         logger.info("Found %d interactions (top %d)", len(interactions), self.per_page * 3)
         return interactions
 
@@ -200,14 +393,11 @@ class ReplayTreeExplorer:
         interactions: List[Interaction],
         axtree_text: Optional[str] = None,
     ) -> List[Interaction]:
-        selection_context = {
-            "unclickable_hashes": list(self.unclickable_hashes),
-            "explored_hashes": list(self.explored_hashes),
-            "visit_counts": self.visit_counts,
-            "node_trace": node.trace,
-        }
-        if axtree_text:
-            selection_context["axtree_text"] = axtree_text
+        selection_context = self._snapshot_selection_context(node, axtree_text)
+        try:
+            selection_context["phase"] = getattr(self, "phase", "base")
+        except Exception:
+            selection_context["phase"] = "base"
         ranked = self.policy.rank(
             page_summary=node.url,
             interactions=interactions,
@@ -223,7 +413,10 @@ class ReplayTreeExplorer:
                 pass
         return ranked
 
-    def _execute_and_record(self, graph: ReplayGraph, node, interaction: Interaction, allowed_host: str) -> Optional[int]:
+    def _execute_and_record(self, graph: ReplayGraph, node, interaction: Interaction, allowed_host: str, driver=None) -> Optional[int]:
+        driver = driver or self._get_driver()
+        if self._stop_event.is_set():
+            return None
         if self.require_ax_id and not interaction.ax_id:
             return None
         target_host = urlparse(interaction.target_url or "").netloc if interaction.target_url else allowed_host
@@ -233,7 +426,7 @@ class ReplayTreeExplorer:
 
         spec = ActionSpec.from_interaction(interaction)
         logger.info("  Action: %s -> %s", spec.raw_description, spec.target_url)
-        next_obs = self.driver.act(interaction, text_value=interaction.text_hint)
+        next_obs = driver.act(interaction, text_value=interaction.text_hint)
         logger.info("    Visited url=%s", next_obs.url)
         visited_host = urlparse(next_obs.url or "").netloc
         if visited_host and allowed_host and visited_host != allowed_host:
@@ -241,47 +434,63 @@ class ReplayTreeExplorer:
             self._mark_unclickable(node.url, interaction)
             return None
         next_dom = self._fingerprint_obs(next_obs)
-        if self.deduper.should_skip(next_obs.url, next_dom):
+        should_skip = False
+        with self._state_lock:
+            if self._stop_event.is_set() or len(graph.nodes) >= self.max_nodes:
+                self._stop_event.set()
+                return None
+            should_skip = self.deduper.should_skip(next_obs.url, next_dom)
+            if not should_skip:
+                self.deduper.mark(next_obs.url, next_dom)
+        if should_skip:
             logger.info("    Skipping (dedup) url=%s", next_obs.url)
             self._mark_unclickable(node.url, interaction)
             return None
-        self.deduper.mark(next_obs.url, next_dom)
         child_trace = node.trace + [spec.raw_description or spec.label]
         action_template = spec.to_template()
         edge_label = spec.to_edge_label()
-        child_id = graph.add_node(
-            url=canonicalize_url(next_obs.url),
-            dom_hash=next_dom,
-            depth=node.depth + 1,
-            parent_id=node.node_id,
-            action_from_parent=edge_label,
-            storage_state=next_obs.storage_state,
-            trace=child_trace,
-            metadata={
-                "selector": interaction.selector,
-                "action_type": spec.action_type,
-                "target_url": spec.target_url,
-                "ax_id": spec.ax_id,
-                "action_desc": spec.raw_description,
-                "action_template": action_template,
-                "ax_nodes_count": len(getattr(next_obs, "ax_nodes", []) or []),
-                "qa": [],
-            },
-        )
+        with self._state_lock:
+            if len(graph.nodes) >= self.max_nodes:
+                self._stop_event.set()
+                return None
+            child_id = graph.add_node(
+                url=canonicalize_url(next_obs.url),
+                dom_hash=next_dom,
+                depth=node.depth + 1,
+                parent_id=node.node_id,
+                action_from_parent=edge_label,
+                storage_state=next_obs.storage_state,
+                trace=child_trace,
+                metadata={
+                    "selector": interaction.selector,
+                    "action_type": spec.action_type,
+                    "target_url": spec.target_url,
+                    "ax_id": spec.ax_id,
+                    "action_desc": spec.raw_description,
+                    "action_template": action_template,
+                    "ax_nodes_count": len(getattr(next_obs, "ax_nodes", []) or []),
+                    "qa": [],
+                },
+            )
+            edge_idx = len(graph.edges) - 1
+            if len(graph.nodes) >= self.max_nodes:
+                self._stop_event.set()
         if self.annotator:
-            self._annotate_child(graph, child_id, node, interaction, next_obs, action_template)
+            self._annotate_child(graph, child_id, node, interaction, next_obs, action_template, edge_idx=edge_idx)
 
         # enrich edge metadata with original text/selector
         try:
-            edge = graph.edges[-1]
-            edge.update(
-                {
-                    "action_text": spec.raw_description,
-                    "ax_id": spec.ax_id,
-                    "selector": interaction.selector,
-                    "target_url": spec.target_url,
-                }
-            )
+            with self._state_lock:
+                if 0 <= edge_idx < len(graph.edges):
+                    edge = graph.edges[edge_idx]
+                    edge.update(
+                        {
+                            "action_text": spec.raw_description,
+                            "ax_id": spec.ax_id,
+                            "selector": interaction.selector,
+                            "target_url": spec.target_url,
+                        }
+                    )
         except Exception:
             pass
 
@@ -289,7 +498,7 @@ class ReplayTreeExplorer:
         self._mark_explored(node.url, spec)
         return child_id
 
-    def _annotate_child(self, graph: ReplayGraph, child_id: int, node, interaction: Interaction, next_obs, action_template: str):
+    def _annotate_child(self, graph: ReplayGraph, child_id: int, node, interaction: Interaction, next_obs, action_template: str, edge_idx: Optional[int] = None):
         try:
             node_payload = {"url": graph.nodes[child_id].url, **graph.nodes[child_id].metadata}
             qa_meta = self.annotator.annotate_node(
@@ -301,9 +510,15 @@ class ReplayTreeExplorer:
         except Exception as exc:
             logger.warning("Annotation failed for node %d: %s", child_id, exc)
         try:
-            edge = graph.edges[-1]
+            target_edge = None
+            if edge_idx is not None and 0 <= edge_idx < len(graph.edges):
+                target_edge = graph.edges[edge_idx]
+            elif graph.edges:
+                target_edge = graph.edges[-1]
+            if target_edge is None:
+                return
             sem = self.annotator.annotate_edge(
-                edge,
+                target_edge,
                 {
                     "url": node.url,
                     "action_desc": interaction.description,
@@ -311,7 +526,7 @@ class ReplayTreeExplorer:
                     "action_template": action_template,
                 },
             )
-            edge.update(sem)
+            target_edge.update(sem)
         except Exception as exc:
             logger.warning("Annotation failed for edge %d->%d: %s", node.node_id, child_id, exc)
 
@@ -326,7 +541,15 @@ class ReplayTreeExplorer:
             logger.warning("Failed to write debug HTML for node %d: %s", node.node_id, exc)
 
     def _fingerprint_obs(self, obs) -> str:
-        return fingerprint_dom(getattr(obs, "html", "") or "")
+        base_hash = fingerprint_dom(getattr(obs, "html", "") or "")
+        canon = canonicalize_url(getattr(obs, "url", ""))
+        payload = f"{canon}|{base_hash}"
+        try:
+            import hashlib
+
+            return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        except Exception:
+            return payload
 
     @staticmethod
     def _estimate_cost(model: str, prompt_tokens: int, completion_tokens: int) -> float:
@@ -338,9 +561,10 @@ class ReplayTreeExplorer:
                 import json
 
                 data = json.loads(self.selection_state_path.read_text(encoding="utf-8"))
-                self.visit_counts.update(data.get("visit_counts", {}))
-                self.explored_hashes = set(tuple(x) for x in data.get("explored_hashes", []))
-                self.unclickable_hashes = set(tuple(x) for x in data.get("unclickable_hashes", []))
+                with self._state_lock:
+                    self.visit_counts.update(data.get("visit_counts", {}))
+                    self.explored_hashes = set(tuple(x) for x in data.get("explored_hashes", []))
+                    self.unclickable_hashes = set(tuple(x) for x in data.get("unclickable_hashes", []))
                 logger.info("Loaded selection state from %s", self.selection_state_path)
         except Exception as exc:
             logger.warning("Failed to load selection state: %s", exc)
@@ -349,13 +573,22 @@ class ReplayTreeExplorer:
         try:
             import json
 
-            payload = {
-                "visit_counts": dict(self.visit_counts),
-                "explored_hashes": list(self.explored_hashes),
-                "unclickable_hashes": list(self.unclickable_hashes),
-            }
+            with self._state_lock:
+                payload = {
+                    "visit_counts": dict(self.visit_counts),
+                    "explored_hashes": list(self.explored_hashes),
+                    "unclickable_hashes": list(self.unclickable_hashes),
+                }
             self.selection_state_path.parent.mkdir(parents=True, exist_ok=True)
             self.selection_state_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
             logger.info("Saved selection state to %s", self.selection_state_path)
         except Exception as exc:
             logger.warning("Failed to save selection state: %s", exc)
+
+    def _warm_deduper(self, graph: ReplayGraph) -> None:
+        with self._state_lock:
+            for node in graph.nodes.values():
+                try:
+                    self.deduper.mark(node.url, node.dom_hash)
+                except Exception:
+                    continue

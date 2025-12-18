@@ -163,6 +163,7 @@ class FineGrainedExplorer(ReplayTreeExplorer):
             node_output_dir=node_output_dir,
             annotator=None,
             require_ax_id=False,
+            phase="fine-grained",
         )
         self.per_node = per_node
         self.prompt_log_path = prompt_log_path
@@ -197,6 +198,8 @@ class FineGrainedExplorer(ReplayTreeExplorer):
         logger.info("Starting fine-grained exploration from %d seeds", len(seeds))
         allowed_host = urlparse(base_url).netloc
         graph = base_graph or ReplayGraph(root_url=base_url)
+        # mark existing states to avoid re-adding them
+        self._warm_deduper(graph)
         frontier = deque()
 
         for seed in seeds:
@@ -296,13 +299,14 @@ class FineGrainedExplorer(ReplayTreeExplorer):
         self.stage_stats["new_nodes"] += 1
         return node_id
 
-    def _execute_and_record(self, graph: ReplayGraph, node, interaction: Interaction, allowed_host: str) -> Optional[int]:
+    def _execute_and_record(self, graph: ReplayGraph, node, interaction: Interaction, allowed_host: str, driver=None) -> Optional[int]:
+        driver = driver or self.driver
         spec = ActionSpec.from_interaction(interaction)
         target_host = urlparse(interaction.target_url or "").netloc if interaction.target_url else allowed_host
         if target_host and allowed_host and target_host != allowed_host:
             logger.info("    Skipping external target host=%s (base_host=%s)", target_host, allowed_host)
             return None
-        next_obs = self.driver.act(interaction, text_value=interaction.text_hint)
+        next_obs = driver.act(interaction, text_value=interaction.text_hint)
         visited_host = urlparse(next_obs.url or "").netloc
         if visited_host and allowed_host and visited_host != allowed_host:
             logger.info("    Skipping external visited host=%s (base_host=%s)", visited_host, allowed_host)
@@ -385,9 +389,15 @@ class FineGrainedExplorer(ReplayTreeExplorer):
 
     def _fingerprint_obs(self, obs) -> str:
         axtree_text = getattr(obs, "ax_tree_text", None)
-        if axtree_text:
-            return fingerprint_axtree(axtree_text)
-        return fingerprint_dom(getattr(obs, "html", "") or "")
+        base_hash = fingerprint_axtree(axtree_text) if axtree_text else fingerprint_dom(getattr(obs, "html", "") or "")
+        canon = canonicalize_url(getattr(obs, "url", ""))
+        payload = f"{canon}|{base_hash}"
+        try:
+            import hashlib
+
+            return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        except Exception:
+            return payload
 
     def _add_edge(self, graph: ReplayGraph, src_id: int, dst_id: int, action_label: str, interaction: Interaction, spec: ActionSpec) -> None:
         edge_key = (src_id, dst_id, action_label or "")
