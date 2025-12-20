@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import logging
+import queue
+import threading
 from collections import defaultdict, deque
 from dataclasses import dataclass
 from pathlib import Path
@@ -151,6 +153,8 @@ class FineGrainedExplorer(ReplayTreeExplorer):
         per_node: int = 4,
         node_output_dir: Optional[Path] = None,
         prompt_log_path: Optional[Path] = None,
+        concurrency: int = 1,
+        driver_factory=None,
     ):
         super().__init__(
             driver=driver,
@@ -163,6 +167,8 @@ class FineGrainedExplorer(ReplayTreeExplorer):
             node_output_dir=node_output_dir,
             annotator=None,
             require_ax_id=False,
+            concurrency=concurrency,
+            driver_factory=driver_factory,
             phase="fine-grained",
         )
         self.per_node = per_node
@@ -198,6 +204,8 @@ class FineGrainedExplorer(ReplayTreeExplorer):
         logger.info("Starting fine-grained exploration from %d seeds", len(seeds))
         allowed_host = urlparse(base_url).netloc
         graph = base_graph or ReplayGraph(root_url=base_url)
+        self._stop_event.clear()
+        self._interrupted = False
         # mark existing states to avoid re-adding them
         self._warm_deduper(graph)
         frontier = deque()
@@ -209,32 +217,7 @@ class FineGrainedExplorer(ReplayTreeExplorer):
             if seed_id is not None:
                 frontier.append((seed_id, 0))
 
-        while frontier and len(graph.nodes) < self.max_nodes:
-            node_id, fine_depth = frontier.popleft()
-            node = graph.nodes[node_id]
-            if fine_depth >= self.max_depth:
-                continue
-
-            page_obs = self.driver.restore(node.url, node.storage_state)
-            self.visit_counts[canonicalize_url(page_obs.url)] += 1
-            interactions = self._collect_interactions(node, page_obs)
-            if len(interactions) == 0:
-                self._dump_debug_html(node, page_obs)
-                continue
-
-            ranked = self._rank_and_sample(node, interactions, getattr(page_obs, "ax_tree_text", None))
-            self._log_prompt(node, interactions)
-
-            taken = 0
-            for interaction in ranked:
-                if taken >= self.per_node:
-                    break
-                child_id = self._execute_and_record(graph, node, interaction, allowed_host)
-                if child_id is not None:
-                    frontier.append((child_id, fine_depth + 1))
-                    taken += 1
-
-            self.driver.restore(node.url, node.storage_state)
+        self._explore_parallel(graph, frontier, allowed_host)
 
         logger.info("Finished fine-grained exploration: %d nodes, %d edges", len(graph.nodes), len(graph.edges))
         self.stage_stats["seed_nodes"] = len(seeds)
@@ -252,6 +235,88 @@ class FineGrainedExplorer(ReplayTreeExplorer):
             )
         self._save_selection_state()
         return graph
+
+    def _explore_parallel(self, graph: ReplayGraph, frontier: deque, allowed_host: str) -> None:
+        task_queue: queue.Queue = queue.Queue()
+        for item in list(frontier):
+            task_queue.put(item)
+        frontier.clear()
+        if task_queue.empty():
+            return
+
+        def worker():
+            driver = self._get_driver()
+            while True:
+                try:
+                    node_id, fine_depth = task_queue.get(timeout=0.2)
+                except queue.Empty:
+                    if self._stop_event.is_set() and task_queue.empty():
+                        break
+                    continue
+                try:
+                    if self._stop_event.is_set():
+                        continue  # discard and mark done
+                    children = self._process_node(graph, node_id, fine_depth, allowed_host, driver=driver)
+                    for child in children:
+                        if self._stop_event.is_set() or len(graph.nodes) >= self.max_nodes:
+                            self._stop_event.set()
+                            break
+                        task_queue.put(child)
+                finally:
+                    task_queue.task_done()
+
+        threads = []
+        try:
+            for _ in range(self.concurrency):
+                t = threading.Thread(target=worker, daemon=True)
+                t.start()
+                threads.append(t)
+            task_queue.join()
+        except KeyboardInterrupt:
+            self._stop_event.set()
+            self._interrupted = True
+            logger.warning("Parallel fine-grained exploration interrupted; draining queue.")
+        finally:
+            self._stop_event.set()
+            while not task_queue.empty():
+                try:
+                    task_queue.get_nowait()
+                    task_queue.task_done()
+                except queue.Empty:
+                    break
+            for t in threads:
+                t.join(timeout=1.0)
+
+    def _process_node(self, graph: ReplayGraph, node_id: int, fine_depth: int, allowed_host: str, driver) -> List[tuple[int, int]]:
+        node = graph.nodes.get(node_id)
+        if node is None or fine_depth >= self.max_depth or self._stop_event.is_set():
+            return []
+        page_obs = driver.restore(node.url, node.storage_state)
+        with self._state_lock:
+            self.visit_counts[canonicalize_url(page_obs.url)] += 1
+        interactions = self._collect_interactions(node, page_obs)
+        if len(interactions) == 0:
+            self._dump_debug_html(node, page_obs)
+            return []
+
+        ranked = self._rank_and_sample(node, interactions, getattr(page_obs, "ax_tree_text", None))
+        self._log_prompt(node, interactions)
+
+        children: List[tuple[int, int]] = []
+        taken = 0
+        for interaction in ranked:
+            if taken >= self.per_node or self._stop_event.is_set():
+                break
+            child_id = self._execute_and_record(graph, node, interaction, allowed_host, driver=driver)
+            if child_id is not None:
+                children.append((child_id, fine_depth + 1))
+                taken += 1
+
+        try:
+            driver.restore(node.url, node.storage_state)
+        except Exception:
+            pass
+        return children
 
     def _add_seed_node(self, graph: ReplayGraph, seed: SeedNode, source_graph_path: str) -> Optional[int]:
         obs = self.driver.restore(seed.url, seed.storage_state)
@@ -317,7 +382,17 @@ class FineGrainedExplorer(ReplayTreeExplorer):
             self.stage_stats["no_change_actions"] += 1
             self._mark_unclickable(node.url, interaction)
             return None
-        existing_id = self.state_index.get(next_state_id)
+        with self._state_lock:
+            if self._stop_event.is_set() or len(graph.nodes) >= self.max_nodes:
+                self._stop_event.set()
+                return None
+            existing_id = self.state_index.get(next_state_id)
+            should_skip = self.deduper.should_skip(next_obs.url, next_state_id)
+            if not should_skip:
+                self.deduper.mark(next_obs.url, next_state_id)
+        if should_skip:
+            self._mark_unclickable(node.url, interaction)
+            return None
         url_node_id = self._assign_url_node_id(next_obs.url)
         if existing_id is not None:
             self._record_url_state(url_node_id, next_state_id, existing_id)
@@ -325,10 +400,6 @@ class FineGrainedExplorer(ReplayTreeExplorer):
             self.stage_stats["reused_edges"] += 1
             self._mark_explored(node.url, spec)
             return None
-        if self.deduper.should_skip(next_obs.url, next_state_id):
-            self._mark_unclickable(node.url, interaction)
-            return None
-        self.deduper.mark(next_obs.url, next_state_id)
         child_trace = node.trace + [spec.raw_description or spec.label]
         child_id = graph.add_node(
             url=canonicalize_url(next_obs.url),
@@ -353,7 +424,8 @@ class FineGrainedExplorer(ReplayTreeExplorer):
                 "qa": [],
             },
         )
-        self.state_index[next_state_id] = child_id
+        with self._state_lock:
+            self.state_index[next_state_id] = child_id
         try:
             edge = graph.edges[-1]
             edge.update(

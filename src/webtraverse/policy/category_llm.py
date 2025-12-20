@@ -152,6 +152,7 @@ class CategoryLLMPolicy:
             explored = set(selection_context.get("explored_hashes") or [])
             visit_counts = dict(selection_context.get("visit_counts") or {})
 
+        seen_signatures: Set[Tuple[str, str, str]] = set()
         scored: List[Tuple[float, Interaction]] = []
         for rank_idx, (idx, category) in enumerate(order_with_cat):
             if not (0 <= idx < len(interactions)):
@@ -161,6 +162,13 @@ class CategoryLLMPolicy:
             h = (page_url or "", spec.to_edge_label())
             if h in unclickable:
                 continue
+            sig = (
+                inter.action_type,
+                (inter.description or "").strip().lower(),
+                (inter.target_url or "").strip().lower(),
+            )
+            if sig in seen_signatures:
+                continue
             score = max(1.0, (len(order_with_cat) - rank_idx))  # base from LLM rank
             if h not in explored:
                 score += 2.0
@@ -168,12 +176,16 @@ class CategoryLLMPolicy:
             visit = visit_counts.get(target_url, 0)
             score -= min(1.0, visit * 0.1)  # mild penalty for heavily visited urls
             scored.append((score, inter))
+            seen_signatures.add(sig)
             if len(scored) >= self.per_page:
                 break
 
         scored.sort(key=lambda x: x[0], reverse=True)
         ranked = [i for _, i in scored][: self.per_page]
         seen_ids = {id(i) for i in ranked}
+        ranked_sigs: Set[Tuple[str, str, str]] = {
+            (r.action_type, (r.description or "").strip().lower(), (r.target_url or "").strip().lower()) for r in ranked
+        }
         # backfill if LLM suggested too few after filtering
         if len(ranked) < self.per_page:
             for inter in interactions:
@@ -183,8 +195,16 @@ class CategoryLLMPolicy:
                 h = (page_url or "", spec.to_edge_label())
                 if h in unclickable:
                     continue
+                sig = (
+                    inter.action_type,
+                    (inter.description or "").strip().lower(),
+                    (inter.target_url or "").strip().lower(),
+                )
+                if sig in ranked_sigs:
+                    continue
                 ranked.append(inter)
                 seen_ids.add(id(inter))
+                ranked_sigs.add(sig)
                 if len(ranked) >= self.per_page:
                     break
         return ranked

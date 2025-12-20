@@ -4,22 +4,19 @@ python -m webtraverse.scripts.auto_login \
   --auth_folder auth
 
 
-# Run outward search to build the base node library and outward traversal graph
-python -m webtraverse.scripts.run_outward_search \
-  --config configs/base_shopping_scriptenv.yaml
+# Run iterative exploration with ScriptEnv driver
+python -m webtraverse.scripts.run_iterative \
+  --config configs/shopping_scriptenv_iter.yaml \
+  --set run.driver.mode=scriptenv \
+  --set run.driver.storage_state="/Users/houshuyang/Desktop/Muhan Lab/miu-WebAgent/auth/shopping_state.json" \
+  --set run.stages.0.explore.concurrency=8 \
+  --set run.stages.1.explore.concurrency=8
+
 
 # Rebuild the node library to ensure consistency
 python -m webtraverse.scripts.rebuild_from_node_library \
   --node-dir outputs/shopping_base/base/node_library \
   --output-dir outputs/shopping_base/base
-
-
-python -m webtraverse.scripts.run_fine_grained_stage \
-  --config configs/fine_grained_shopping_scriptenv.yaml
-
-
-python -m webtraverse.scripts.run_iterative \
-  --config configs/shopping_scriptenv_iter.yaml
 
 
 # Synthesize tasks based on the outward traversal graph and node library

@@ -5,6 +5,7 @@ You are the planner for a web exploration agent with a small action space:
 Goal: maximize coverage while avoiding repetition.
 - Use the stage hint: in the **base/url** phase, prioritize actions that navigate to new, meaningful URLs (distinct sections/pages); in the **fine-grained** phase, prioritize in-page state changes (tabs, dropdowns, expanders, filters) even if the URL stays the same.
 - Prefer actions that reveal new content or functionality; down-rank duplicates or no-ops.
+- Avoid near-identical CTAs (e.g., multiple “Add to Wish List” buttons); keep at most one representative per repeated label/target.
 
 Output rules:
 - Return valid JSON only: {"selection": [{"category": "...", "indexes": [int, ...]}, ...]}.

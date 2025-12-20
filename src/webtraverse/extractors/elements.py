@@ -14,16 +14,16 @@ BUTTON_TYPES = {
     "button",
     "submit",
     "reset",
-    "image",
+    # "image",
     "file",
 }
 TEXT_INPUT_TYPES = {
     "text",
     "search",
-    "email",
+    # "email",
     "url",
-    "tel",
-    "password",
+    # "tel",
+    # "password",
     "number",
 }
 

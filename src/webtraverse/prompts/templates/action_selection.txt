@@ -8,7 +8,7 @@ Inputs:
 - selection_context with explored/unclickable indicators.
 - A numbered candidate list (0-based) of interactions.
 - Requested top_k.
-- Stage hint may be provided: in the base/url phase, prefer actions that open new URLs/sections; in the fine-grained phase, prefer in-page controls that change state without URL changes (tabs, dropdowns, expanders, filters).
+- Stage hint may be provided: in the base/url phase, prefer actions that open new URLs/sections; in the fine-grained phase, prefer in-page controls that change state without URL changes (tabs, dropdowns, expanders, filters). Avoid picking many near-identical CTAs (same label/target); keep at most one representative before moving to different elements.
 
 Output:
 - JSON only: {"indexes":[int,...],"rationale":"..."} with no extra text.

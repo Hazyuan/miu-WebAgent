@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import queue
 import threading
-from collections import deque, defaultdict
+from collections import defaultdict
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlparse
@@ -123,10 +123,7 @@ class ReplayTreeExplorer:
         graph = ReplayGraph(root_url=base_url)
         try:
             root_id = self._init_root_node(graph, base_url)
-            if self.concurrency > 1:
-                self._explore_parallel(graph, allowed_host, root_id)
-            else:
-                self._explore_sequential(graph, allowed_host, root_id)
+            self._explore_parallel(graph, allowed_host, [root_id])
         except KeyboardInterrupt:
             self._interrupted = True
             self._stop_event.set()
@@ -198,13 +195,9 @@ class ReplayTreeExplorer:
         self._interrupted = False
         allowed_host = urlparse(base_url).netloc
         self._warm_deduper(graph)
-        frontier = deque([nid for nid in frontier_node_ids if nid in graph.nodes])
         try:
-            while frontier and len(graph.nodes) < self.max_nodes and not self._stop_event.is_set():
-                node_id = frontier.popleft()
-                node = graph.nodes[node_id]
-                children = self._explore_node(graph, node, allowed_host, driver=self.driver)
-                frontier.extend(children)
+            frontier_ids = [nid for nid in frontier_node_ids if nid in graph.nodes]
+            self._explore_parallel(graph, allowed_host, frontier_ids)
         except KeyboardInterrupt:
             self._stop_event.set()
             self._interrupted = True
@@ -226,26 +219,16 @@ class ReplayTreeExplorer:
             self._close_all_drivers()
         return graph
 
-    def _explore_sequential(self, graph: ReplayGraph, allowed_host: str, root_id: int) -> None:
-        frontier = deque([root_id])
-        try:
-            while frontier and len(graph.nodes) < self.max_nodes and not self._stop_event.is_set():
-                node_id = frontier.popleft()
-                node = graph.nodes[node_id]
-                children = self._explore_node(graph, node, allowed_host, driver=self.driver)
-                frontier.extend(children)
-        except KeyboardInterrupt:
-            self._stop_event.set()
-            self._interrupted = True
-            logger.warning("Sequential exploration interrupted; partial graph will be flushed.")
-
-    def _explore_parallel(self, graph: ReplayGraph, allowed_host: str, root_id: int) -> None:
+    def _explore_parallel(self, graph: ReplayGraph, allowed_host: str, frontier_ids) -> None:
         frontier: queue.Queue = queue.Queue()
-        frontier.put(root_id)
+        for nid in frontier_ids:
+            frontier.put(nid)
+        if frontier.empty():
+            return
 
         def worker():
             driver = self._get_driver()
-            while not self._stop_event.is_set():
+            while True:
                 try:
                     node_id = frontier.get(timeout=0.2)
                 except queue.Empty:
@@ -254,6 +237,7 @@ class ReplayTreeExplorer:
                     continue
                 try:
                     if self._stop_event.is_set():
+                        # discard pending tasks to unblock join
                         continue
                     node = graph.nodes.get(node_id)
                     if node is None:
@@ -380,8 +364,24 @@ class ReplayTreeExplorer:
                 else:
                     logger.warning("AX nodes missing; skip ax_id filter to avoid dropping all interactions.")
         interactions = [i for i in interactions if getattr(i, "action_type", None) in ("click", "type")]
+        interactions = self._dedup_interactions(interactions)
         logger.info("Found %d interactions (top %d)", len(interactions), self.per_page * 3)
         return interactions
+
+    def _dedup_interactions(self, interactions: List[Interaction]) -> List[Interaction]:
+        seen = set()
+        deduped: List[Interaction] = []
+        for inter in interactions:
+            sig = (
+                inter.action_type,
+                (inter.description or "").strip().lower(),
+                canonicalize_url(inter.target_url or ""),
+            )
+            if sig in seen:
+                continue
+            seen.add(sig)
+            deduped.append(inter)
+        return deduped
 
     def _update_node_valid_actions(self, node_id: int, interactions: List[Interaction]):
         # placeholder for future metadata persistence; currently no-op

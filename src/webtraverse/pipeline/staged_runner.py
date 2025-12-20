@@ -335,6 +335,8 @@ def run_staged(config: Dict[str, Any]) -> None:
                 per_node=int(stage_explore.get("per_node", 4)),
                 node_output_dir=node_dir,
                 prompt_log_path=stage_dir / "prompts.jsonl",
+                concurrency=int(stage_explore.get("concurrency", 1)),
+                driver_factory=lambda: driver_conf.build(base_url=stage_base_url, auth_dir=Path("auth")),
             )
             base_graph = ReplayGraph.from_dict(load_seed_graph(seed_graph_path))
             for node in base_graph.nodes.values():
@@ -550,6 +552,8 @@ def run_iterative(config: Dict[str, Any]) -> None:
             per_node=int(fine_explore_cfg.get("per_node", fine_explore_cfg.get("per_page", 4))),
             node_output_dir=node_dir,
             prompt_log_path=fine_stage_dir / "prompts.jsonl",
+            concurrency=int(fine_explore_cfg.get("concurrency", 1)),
+            driver_factory=lambda: fine_driver_conf.build(base_url=fine_stage_url, auth_dir=Path("auth")),
         )
         fine_seed_limit = int(fine_stage.get("seed_limit", fine_explore_cfg.get("seed_limit", 32)))
         fine_selector = fine_stage.get("seed_selector", "frontier_diverse")

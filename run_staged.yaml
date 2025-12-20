@@ -19,6 +19,7 @@ run:
         max_nodes: 96
         per_page: 8
         dedup_mode: both
+        concurrency: 4
       policy:
         name: heuristic
     - name: fine_grained
@@ -30,6 +31,7 @@ run:
         max_nodes: 64
         per_node: 4
         dedup_mode: axtree
+        concurrency: 4
       policy:
         name: llm_action
         model: gpt-4o-mini
