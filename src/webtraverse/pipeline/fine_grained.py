@@ -166,7 +166,7 @@ class FineGrainedExplorer(ReplayTreeExplorer):
             per_page=per_node,
             node_output_dir=node_output_dir,
             annotator=None,
-            require_ax_id=False,
+            require_ax_id=True,
             concurrency=concurrency,
             driver_factory=driver_factory,
             phase="fine-grained",
@@ -192,7 +192,8 @@ class FineGrainedExplorer(ReplayTreeExplorer):
     def close(self):
         if self._prompt_writer:
             self._prompt_writer.close()
-        self.driver.close()
+        # Close all drivers created via driver_factory (including the primary one)
+        self._close_all_drivers()
 
     def explore_from_seeds(
         self,
@@ -206,35 +207,39 @@ class FineGrainedExplorer(ReplayTreeExplorer):
         graph = base_graph or ReplayGraph(root_url=base_url)
         self._stop_event.clear()
         self._interrupted = False
-        # mark existing states to avoid re-adding them
-        self._warm_deduper(graph)
-        frontier = deque()
+        try:
+            # mark existing states to avoid re-adding them
+            self._warm_deduper(graph)
+            frontier = deque()
 
-        for seed in seeds:
-            if len(graph.nodes) >= self.max_nodes:
-                break
-            seed_id = self._add_seed_node(graph, seed, source_graph_path)
-            if seed_id is not None:
-                frontier.append((seed_id, 0))
+            for seed in seeds:
+                if len(graph.nodes) >= self.max_nodes:
+                    break
+                seed_id = self._add_seed_node(graph, seed, source_graph_path)
+                if seed_id is not None:
+                    frontier.append((seed_id, 0))
 
-        self._explore_parallel(graph, frontier, allowed_host)
+            self._explore_parallel(graph, frontier, allowed_host)
 
-        logger.info("Finished fine-grained exploration: %d nodes, %d edges", len(graph.nodes), len(graph.edges))
-        self.stage_stats["seed_nodes"] = len(seeds)
-        self.stage_stats["novel_nodes"] = max(0, self.stage_stats["new_nodes"])
-        if hasattr(self.policy, "call_count"):
-            prompt_tokens = getattr(self.policy, "total_prompt_tokens", 0)
-            completion_tokens = getattr(self.policy, "total_completion_tokens", 0)
-            cost = self._estimate_cost(getattr(self.policy, "model", ""), prompt_tokens, completion_tokens)
-            logger.info(
-                "LLM policy stats: calls=%s prompt_tokens=%s completion_tokens=%s est_cost=$%.4f",
-                getattr(self.policy, "call_count", "N/A"),
-                prompt_tokens,
-                completion_tokens,
-                cost,
-            )
-        self._save_selection_state()
-        return graph
+            logger.info("Finished fine-grained exploration: %d nodes, %d edges", len(graph.nodes), len(graph.edges))
+            self.stage_stats["seed_nodes"] = len(seeds)
+            self.stage_stats["novel_nodes"] = max(0, self.stage_stats["new_nodes"])
+            if hasattr(self.policy, "call_count"):
+                prompt_tokens = getattr(self.policy, "total_prompt_tokens", 0)
+                completion_tokens = getattr(self.policy, "total_completion_tokens", 0)
+                cost = self._estimate_cost(getattr(self.policy, "model", ""), prompt_tokens, completion_tokens)
+                logger.info(
+                    "LLM policy stats: calls=%s prompt_tokens=%s completion_tokens=%s est_cost=$%.4f",
+                    getattr(self.policy, "call_count", "N/A"),
+                    prompt_tokens,
+                    completion_tokens,
+                    cost,
+                )
+            return graph
+        finally:
+            self._save_selection_state()
+            # Ensure we always close every driver that may have been spawned in worker threads
+            self._close_all_drivers()
 
     def _explore_parallel(self, graph: ReplayGraph, frontier: deque, allowed_host: str) -> None:
         task_queue: queue.Queue = queue.Queue()
@@ -318,6 +323,15 @@ class FineGrainedExplorer(ReplayTreeExplorer):
             pass
         return children
 
+    def _collect_interactions(self, node, page_obs) -> List[Interaction]:
+        interactions = super()._collect_interactions(node, page_obs)
+        if self.require_ax_id:
+            before = len(interactions)
+            interactions = [i for i in interactions if i.ax_id]
+            if before != len(interactions):
+                logger.info("Filtered interactions by ax_id in fine-grained stage: %d -> %d", before, len(interactions))
+        return interactions
+
     def _add_seed_node(self, graph: ReplayGraph, seed: SeedNode, source_graph_path: str) -> Optional[int]:
         obs = self.driver.restore(seed.url, seed.storage_state)
         self.visit_counts[canonicalize_url(obs.url)] += 1
@@ -367,6 +381,10 @@ class FineGrainedExplorer(ReplayTreeExplorer):
     def _execute_and_record(self, graph: ReplayGraph, node, interaction: Interaction, allowed_host: str, driver=None) -> Optional[int]:
         driver = driver or self.driver
         spec = ActionSpec.from_interaction(interaction)
+        if self.require_ax_id and not interaction.ax_id:
+            logger.info("    Skipping action without ax_id during fine-grained stage")
+            self._mark_unclickable(node.url, interaction)
+            return None
         target_host = urlparse(interaction.target_url or "").netloc if interaction.target_url else allowed_host
         if target_host and allowed_host and target_host != allowed_host:
             logger.info("    Skipping external target host=%s (base_host=%s)", target_host, allowed_host)
@@ -461,7 +479,11 @@ class FineGrainedExplorer(ReplayTreeExplorer):
 
     def _fingerprint_obs(self, obs) -> str:
         axtree_text = getattr(obs, "ax_tree_text", None)
-        base_hash = fingerprint_axtree(axtree_text) if axtree_text else fingerprint_dom(getattr(obs, "html", "") or "")
+        if axtree_text:
+            base_hash = fingerprint_axtree(axtree_text)
+        else:
+            logger.warning("AXTree text missing; falling back to DOM fingerprint for %s", getattr(obs, "url", ""))
+            base_hash = fingerprint_dom(getattr(obs, "html", "") or "")
         canon = canonicalize_url(getattr(obs, "url", ""))
         payload = f"{canon}|{base_hash}"
         try:

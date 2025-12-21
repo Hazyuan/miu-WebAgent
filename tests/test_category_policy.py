@@ -10,37 +10,21 @@ from webtraverse.policy import CategoryLLMPolicy  # noqa: E402
 from webtraverse.elements import Interaction  # noqa: E402
 
 
-class _DummyMessage:
-    def __init__(self, content: str):
-        self.content = content
-
-
-class _DummyChoice:
-    def __init__(self, content: str):
-        self.message = _DummyMessage(content)
-
-
-class _DummyResponse:
-    def __init__(self, content: str):
-        self.choices = [_DummyChoice(content)]
-
-
-class _DummyCompletions:
-    def __init__(self, content: str):
-        self._content = content
-
-    def create(self, **kwargs):
-        return _DummyResponse(self._content)
-
-
-class _DummyChat:
-    def __init__(self, content: str):
-        self.completions = _DummyCompletions(content)
-
-
 class _DummyClient:
     def __init__(self, content: str):
-        self.chat = _DummyChat(content)
+        self._content = content
+        self.token_usage = type(
+            "Usage",
+            (),
+            {
+                "call_count": 1,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+            },
+        )()
+
+    def chat(self, messages=None, response_format=None):
+        return self._content
 
 
 class CategoryLLMPolicyTest(unittest.TestCase):

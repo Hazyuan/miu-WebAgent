@@ -9,16 +9,20 @@ This package exposes:
 """
 
 from .core import Observation, ReplayGraph, GraphNode, fingerprint_dom
-from .drivers import BrowserGymRunner
+try:
+    from .drivers import BrowserGymRunner
+except Exception:  # optional dependency (playwright/browsergym) may be missing in lightweight environments
+    BrowserGymRunner = None
 from .extractors import extract_interactions, Interaction
 from .policy import LLMPolicy, HeuristicPolicy, CategoryLLMPolicy
-from .pipeline import ReplayTreeExplorer
+try:
+    from .pipeline import ReplayTreeExplorer
+except Exception:  # optional dependency: pipeline may pull in drivers that require extra installs
+    ReplayTreeExplorer = None
 
 __all__ = [
     "ReplayGraph",
     "GraphNode",
-    "ReplayTreeExplorer",
-    "BrowserGymRunner",
     "Observation",
     "extract_interactions",
     "Interaction",
@@ -27,3 +31,8 @@ __all__ = [
     "CategoryLLMPolicy",
     "fingerprint_dom",
 ]
+
+if ReplayTreeExplorer is not None:
+    __all__.append("ReplayTreeExplorer")
+if BrowserGymRunner is not None:
+    __all__.append("BrowserGymRunner")

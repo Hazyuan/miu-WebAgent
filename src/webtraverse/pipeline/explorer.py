@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import logging
-import queue
+import random
 import threading
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
-from ..core import Deduper, ReplayGraph, canonicalize_url, fingerprint_dom
+from ..core import Deduper, ReplayGraph, canonicalize_url, fingerprint_dom, fingerprint_axtree
 from ..core.models import ActionSpec
 from ..extractors import Interaction, extract_interactions, extract_webarena_actions
 from ..io import NodeArtifactWriter
@@ -65,6 +65,8 @@ class ReplayTreeExplorer:
         # ensure main driver is tracked for cleanup when using a pool
         self._all_drivers.add(self.driver)
         self._interrupted = False
+        self.bandit_params: Dict[int, Dict[str, float]] = {}
+        self._bandit_lock = threading.Lock()
         self._load_selection_state()
 
     def _get_driver(self):
@@ -97,6 +99,42 @@ class ReplayTreeExplorer:
             except Exception:
                 pass
 
+    def _ensure_bandit_state(self, node_id: int) -> None:
+        with self._bandit_lock:
+            if node_id not in self.bandit_params:
+                self.bandit_params[node_id] = {"alpha": 1.0, "beta": 1.0}
+
+    def _sample_bandit(self, node_id: int) -> float:
+        with self._bandit_lock:
+            params = self.bandit_params.get(node_id) or {"alpha": 1.0, "beta": 1.0}
+        try:
+            return random.betavariate(params["alpha"], params["beta"])
+        except Exception:
+            return random.random()
+
+    def _update_bandit(self, node_id: int, successes: int, failures: int) -> None:
+        if successes <= 0 and failures <= 0:
+            return
+        with self._bandit_lock:
+            params = self.bandit_params.setdefault(node_id, {"alpha": 1.0, "beta": 1.0})
+            if successes > 0:
+                params["alpha"] += successes
+            if failures > 0:
+                params["beta"] += failures
+
+    def _select_node_thompson(self, frontier: set[int]) -> Optional[int]:
+        """
+        Thompson Sampling over the frontier; pick the node with the highest sampled score.
+        """
+        best_node = None
+        best_score = float("-inf")
+        for node_id in sorted(frontier):
+            score = self._sample_bandit(node_id)
+            if score > best_score:
+                best_score = score
+                best_node = node_id
+        return best_node
+
     def _snapshot_selection_context(self, node, axtree_text: Optional[str]) -> Dict[str, Any]:
         with self._state_lock:
             context = {
@@ -107,6 +145,10 @@ class ReplayTreeExplorer:
             }
         if axtree_text:
             context["axtree_text"] = axtree_text
+        with self._bandit_lock:
+            bandit = self.bandit_params.get(getattr(node, "node_id", -1))
+        if bandit:
+            context["bandit_params"] = dict(bandit)
         return context
     def explore(self, base_url: str) -> ReplayGraph:
         logger.info(
@@ -166,6 +208,7 @@ class ReplayTreeExplorer:
                     "qa": [],
                 },
             )
+            self._ensure_bandit_state(root_id)
         logger.info("Reset done url=%s", root_obs.url)
         logger.info("Root HTML length: %d", len(root_obs.html or ""))
         if self.annotator:
@@ -220,33 +263,61 @@ class ReplayTreeExplorer:
         return graph
 
     def _explore_parallel(self, graph: ReplayGraph, allowed_host: str, frontier_ids) -> None:
-        frontier: queue.Queue = queue.Queue()
-        for nid in frontier_ids:
-            frontier.put(nid)
-        if frontier.empty():
+        frontier: set[int] = set(frontier_ids)
+        for nid in list(frontier):
+            self._ensure_bandit_state(nid)
+        if not frontier:
             return
+
+        frontier_cond = threading.Condition()
+        active = 0
+
+        def _get_next_node() -> Optional[int]:
+            nonlocal active
+            with frontier_cond:
+                while True:
+                    if self._stop_event.is_set():
+                        return None
+                    if frontier:
+                        node_id = self._select_node_thompson(frontier)
+                        if node_id is None:
+                            return None
+                        frontier.discard(node_id)
+                        active += 1
+                        return node_id
+                    if active == 0:
+                        return None
+                    frontier_cond.wait(timeout=0.2)
+
+        def _add_children(child_ids: List[int]) -> None:
+            with frontier_cond:
+                for cid in child_ids:
+                    frontier.add(cid)
+                    self._ensure_bandit_state(cid)
+                frontier_cond.notify_all()
+
+        def _mark_done() -> None:
+            nonlocal active
+            with frontier_cond:
+                active = max(0, active - 1)
+                frontier_cond.notify_all()
 
         def worker():
             driver = self._get_driver()
             while True:
+                node_id = _get_next_node()
+                if node_id is None:
+                    break
                 try:
-                    node_id = frontier.get(timeout=0.2)
-                except queue.Empty:
-                    if self._stop_event.is_set() and frontier.empty():
-                        break
-                    continue
-                try:
-                    if self._stop_event.is_set():
-                        # discard pending tasks to unblock join
-                        continue
                     node = graph.nodes.get(node_id)
-                    if node is None:
+                    if node is None or self._stop_event.is_set():
                         continue
-                    children = self._explore_node(graph, node, allowed_host, driver=driver)
-                    for cid in children:
-                        frontier.put(cid)
+                    children, successes, failures = self._explore_node(graph, node, allowed_host, driver=driver)
+                    self._update_bandit(node_id, successes, failures)
+                    if children:
+                        _add_children(children)
                 finally:
-                    frontier.task_done()
+                    _mark_done()
 
         workers = []
         try:
@@ -254,27 +325,24 @@ class ReplayTreeExplorer:
                 t = threading.Thread(target=worker, daemon=True)
                 t.start()
                 workers.append(t)
-
-            frontier.join()
+            for t in workers:
+                t.join()
         except KeyboardInterrupt:
             self._stop_event.set()
             self._interrupted = True
-            logger.warning("Parallel exploration interrupted; draining queue and stopping workers.")
+            logger.warning("Parallel exploration interrupted; stopping workers.")
+            with frontier_cond:
+                frontier_cond.notify_all()
         finally:
             self._stop_event.set()
-            # Drain any remaining tasks to unblock joiners.
-            while not frontier.empty():
-                try:
-                    frontier.get_nowait()
-                    frontier.task_done()
-                except queue.Empty:
-                    break
+            with frontier_cond:
+                frontier_cond.notify_all()
             for t in workers:
                 t.join(timeout=1.0)
 
-    def _explore_node(self, graph: ReplayGraph, node, allowed_host: str, driver) -> List[int]:
+    def _explore_node(self, graph: ReplayGraph, node, allowed_host: str, driver) -> Tuple[List[int], int, int]:
         if self._stop_event.is_set() or node.depth >= self.max_depth:
-            return []
+            return ([], 0, 0)
 
         page_obs = driver.restore(node.url, node.storage_state)
         with self._state_lock:
@@ -285,11 +353,13 @@ class ReplayTreeExplorer:
         interactions = self._collect_interactions(node, page_obs)
         if len(interactions) == 0:
             self._dump_debug_html(node, page_obs)
-            return []
+            return ([], 0, 1)
 
         ranked = self._rank_and_sample(node, interactions, getattr(page_obs, "ax_tree_text", None))
         children: List[int] = []
         taken = 0
+        successes = 0
+        failures = 0
         for interaction in ranked:
             if self._stop_event.is_set():
                 break
@@ -298,7 +368,10 @@ class ReplayTreeExplorer:
             child_id = self._execute_and_record(graph, node, interaction, allowed_host, driver=driver)
             if child_id is not None:
                 children.append(child_id)
+                successes += 1
                 taken += 1
+            elif not self._stop_event.is_set():
+                failures += 1
             if len(graph.nodes) >= self.max_nodes:
                 self._stop_event.set()
                 break
@@ -307,7 +380,7 @@ class ReplayTreeExplorer:
             driver.restore(node.url, node.storage_state)
         except Exception:
             pass
-        return children
+        return children, successes, failures
 
     def _mark_unclickable(self, url: str, interaction: Interaction):
         spec = ActionSpec.from_interaction(interaction)
@@ -472,6 +545,7 @@ class ReplayTreeExplorer:
                     "qa": [],
                 },
             )
+            self._ensure_bandit_state(child_id)
             edge_idx = len(graph.edges) - 1
             if len(graph.nodes) >= self.max_nodes:
                 self._stop_event.set()
@@ -541,7 +615,16 @@ class ReplayTreeExplorer:
             logger.warning("Failed to write debug HTML for node %d: %s", node.node_id, exc)
 
     def _fingerprint_obs(self, obs) -> str:
-        base_hash = fingerprint_dom(getattr(obs, "html", "") or "")
+        """
+        Build a stable node identifier using URL + AXTree hash when available.
+        Falls back to DOM hash only if AXTree text is missing.
+        """
+        axtree_text = getattr(obs, "ax_tree_text", None) or getattr(obs, "axtree_object", None)
+        if axtree_text:
+            base_hash = fingerprint_axtree(str(axtree_text))
+        else:
+            logger.warning("AXTree text missing; falling back to DOM fingerprint for %s", getattr(obs, "url", ""))
+            base_hash = fingerprint_dom(getattr(obs, "html", "") or "")
         canon = canonicalize_url(getattr(obs, "url", ""))
         payload = f"{canon}|{base_hash}"
         try:
@@ -565,6 +648,20 @@ class ReplayTreeExplorer:
                     self.visit_counts.update(data.get("visit_counts", {}))
                     self.explored_hashes = set(tuple(x) for x in data.get("explored_hashes", []))
                     self.unclickable_hashes = set(tuple(x) for x in data.get("unclickable_hashes", []))
+                bandits = data.get("bandit_params") or {}
+                if isinstance(bandits, dict):
+                    with self._bandit_lock:
+                        for k, v in bandits.items():
+                            try:
+                                node_id = int(k)
+                            except Exception:
+                                continue
+                            alpha = 1.0
+                            beta = 1.0
+                            if isinstance(v, dict):
+                                alpha = float(v.get("alpha", 1.0))
+                                beta = float(v.get("beta", 1.0))
+                            self.bandit_params[node_id] = {"alpha": alpha, "beta": beta}
                 logger.info("Loaded selection state from %s", self.selection_state_path)
         except Exception as exc:
             logger.warning("Failed to load selection state: %s", exc)
@@ -578,6 +675,10 @@ class ReplayTreeExplorer:
                     "visit_counts": dict(self.visit_counts),
                     "explored_hashes": list(self.explored_hashes),
                     "unclickable_hashes": list(self.unclickable_hashes),
+                }
+            with self._bandit_lock:
+                payload["bandit_params"] = {
+                    str(k): {"alpha": v.get("alpha", 1.0), "beta": v.get("beta", 1.0)} for k, v in self.bandit_params.items()
                 }
             self.selection_state_path.parent.mkdir(parents=True, exist_ok=True)
             self.selection_state_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")

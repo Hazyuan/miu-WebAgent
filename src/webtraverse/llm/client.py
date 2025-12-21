@@ -30,7 +30,7 @@ class LLMClient:
     Thin OpenAI client wrapper with retry + token stats.
     """
 
-    model: str = "gpt-4o-mini"
+    model: str = "gpt-4.1"
     temperature: float = 0.2
     max_tokens: Optional[int] = None
     client_factory: Optional[Callable[[], Any]] = None

@@ -254,8 +254,6 @@ def run_staged(config: Dict[str, Any]) -> None:
     if not stages:
         raise ValueError("No stages provided in config.")
     base_url = run_cfg.get("base_url") or ""
-    base_stage_url = base_stage.get("base_url") or base_url
-    fine_stage_url = fine_stage.get("base_url") or base_url
     output_root = run_cfg.get("output_root") or "outputs"
     run_id = run_cfg.get("run_id") or _default_run_id(base_url)
     driver_cfg = run_cfg.get("driver") or {}
