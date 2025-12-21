@@ -1,8 +1,67 @@
-outputs/
+# Byte-compiled / cache files
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
+.pytest_cache/
+.cache/
+.ipynb_checkpoints/
+
+# Build artifacts
+build/
+dist/
+pip-wheel-metadata/
+*.egg-info/
+.eggs/
+*.egg
+wheels/
+*.whl
+
+# Virtual environments and Python version managers
 .venv/
+venv/
+env/
+ENV/
 .uv_cache/
-legacy/
-auth/
+.python-version
+__pypackages__/
+
+# Testing and coverage
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+coverage.xml
+
+# Type checker / linter caches
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.ruff_cache/
+.pyre/
+.pytype/
+cython_debug/
+
+# Environment / secrets
 .env
+.env.local
+.envrc
+
+# OS/editor cruft
+.DS_Store
+.idea/
+.vscode/
+*.code-workspace
+*.swp
+*.swo
+
+# Logs and temp
+*.log
+*.tmp
+
+# Project-generated artifacts
+outputs/
+auth/
+legacy/
+debug_html/
+llm_debug/
