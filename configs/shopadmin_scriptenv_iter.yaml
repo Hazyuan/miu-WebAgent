@@ -1,0 +1,49 @@
+run:
+  run_id: shopadmin_scriptenv_iter
+  base_url: "http://52.15.66.76:7780/admin"
+  output_root: outputs
+  iterations: 5              # number of base+fine loops
+  max_total_nodes: 150       # global cap across loops (0 disables cap)
+
+  driver:
+    mode: scriptenv
+    storage_state: null       # null => auto_login 尝试生成
+    timeout_ms: 120000
+    pool_size: 4
+    warmup_pool: true
+
+  prompts:
+    prompts_dir: src/webtraverse/prompts/templates
+    prompt_overrides: null
+    prompt_site: null
+
+  annotate:
+    enabled: false
+
+  stages:
+    # 1) Base (URL-expanding) stage
+    - name: base
+      explore:
+        max_depth: 4
+        max_nodes: 50       # per iteration cap for new nodes in base stage
+        per_page: 10
+        dedup_mode: both
+        concurrency: 4
+      policy:
+        name: category-llm
+        model: gpt-4o-mini
+        max_per_category: 2
+
+    # 2) Fine-grained (in-page AXTree) stage
+    - name: fine_grained
+      seed_selector: frontier_diverse
+      seed_limit: 64
+      explore:
+        max_depth: 1
+        max_nodes: 30       # per iteration cap for new nodes in fine stage
+        per_node: 6
+        dedup_mode: axtree
+      policy:
+        name: llm_action
+        model: gpt-4o-mini
+        max_per_category: 2

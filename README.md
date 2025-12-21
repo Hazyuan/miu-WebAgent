@@ -23,29 +23,21 @@ cp .env.example .env
 # 按需修改站点 URL、OPENAI_API_KEY 等
 ```
 
-## 快速开始（单阶段）
-```bash
-uv run webtraverse-search \
-  --base-url "http://52.15.66.76:7770/" \
-  --driver http \
-  --storage-state /Users/hzy/Documents/codes/test/.auth/shopping_state.json \
-  --max-depth 2 --max-nodes 32 --per-page 5 \
-  --dedup-mode both
-```
-
-## 分阶段运行（base + fine_grained）
-1) 编辑 `run_staged.yaml`（示例已提供）。  
+## 统一入口（迭代）
+使用 `webtraverse-iter` 跑单/多阶段配置，默认迭代 1 轮。  
+1) 编辑 `run_staged.yaml`（已包含 base + fine_grained 示例，也可只保留 base）。  
 2) 执行：
 ```bash
-uv run webtraverse-search --config run_staged.yaml
+uv run webtraverse-iter --config run_staged.yaml
 ```
 支持覆写（不改 YAML）：
 ```bash
-uv run webtraverse-search --config run_staged.yaml \
+uv run webtraverse-iter --config run_staged.yaml \
   --set run.base_url="http://52.15.66.76:7770/" \
   --set run.run_id="shopping_$(date +%Y%m%d_%H%M%S)" \
   --set run.driver.storage_state="/Users/hzy/Documents/codes/test/.auth/shopping_state.json"
 ```
+> 旧别名 `webtraverse-search` / `outward-search` / `webtraverse-run` 已废弃；原 CLI 保留在 `src/webtraverse/legacy/cli/search.py` 作为兼容入口。
 
 输出目录结构（分阶段子目录）：
 ```

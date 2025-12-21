@@ -1,0 +1,60 @@
+run:
+  run_id: multisite_iter
+  # Set env first, e.g.:
+  #   export BASE_URL="52.15.66.76"
+  #   export SHOPPING="http://${BASE_URL}:7770"
+  #   export SHOPPING_ADMIN="http://${BASE_URL}:7780/admin"
+  #   export REDDIT="http://${BASE_URL}:9999"
+  #   export GITLAB="http://${BASE_URL}:8023"
+  #   export MAP="http://${BASE_URL}:3000"
+  #   export WIKIPEDIA="http://${BASE_URL}:8888/wikipedia_en_all_maxi_2022-05/A/User:The_other_Kiwix_guy/Landing"
+  base_urls:
+    - ${SHOPPING}
+    - ${SHOPPING_ADMIN}
+    - ${REDDIT}
+    - ${GITLAB}
+    - ${MAP}
+    - ${WIKIPEDIA}
+  output_root: outputs
+  iterations: 5
+  max_total_nodes: 800
+
+  driver:
+    mode: scriptenv          # switch to http/playwright if scriptenv deps未安装
+    storage_state: null      # auto-login
+    timeout_ms: 120000
+    pool_size: 4
+    warmup_pool: true
+
+  prompts:
+    prompts_dir: src/webtraverse/prompts/templates
+
+  annotate:
+    enabled: false
+
+  stages:
+    - name: base
+      explore:
+        max_depth: 4
+        max_nodes: 50       # per-iteration cap for base
+        per_page: 10
+        dedup_mode: both
+        concurrency: 4
+      policy:
+        name: category-llm
+        model: gpt-4o-mini
+        max_per_category: 4
+
+    - name: fine_grained
+      seed_selector: frontier_diverse
+      seed_limit: 64
+      explore:
+        max_depth: 2
+        max_nodes: 50       # per-iteration cap for fine stage
+        per_node: 6
+        dedup_mode: axtree
+        concurrency: 4
+      policy:
+        name: llm_action
+        model: gpt-4o-mini
+        max_per_category: 4

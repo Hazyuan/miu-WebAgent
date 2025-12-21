@@ -34,13 +34,16 @@ def _default_paths(base_url: str) -> Tuple[Path, Path]:
     return base_dir / "outward_graph.json", base_dir / "node_library"
 
 
-def _infer_site(base_url: str) -> Optional[str]:
+def _infer_site(base_url: Optional[str]) -> Optional[str]:
     """
     Best-effort site name inference from base_url (port/path/env).
     """
+    base_url = base_url or ""
     parsed = urlparse(base_url)
     port = parsed.port
     path = parsed.path
+    if isinstance(path, bytes):  # defensive: avoid TypeError on startswith
+        path = path.decode("utf-8", errors="ignore")
     netloc = parsed.netloc
 
     port_map = {
@@ -104,7 +107,8 @@ def _ensure_storage_state(base_url: str, storage_state: Optional[str], auth_fold
 
     cmd = [
         "python",
-        str(script_path),
+        "-m",
+        "webtraverse.scripts.auto_login",
         "--site_list",
         site,
         "--auth_folder",

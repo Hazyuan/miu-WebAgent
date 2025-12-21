@@ -1,112 +1,158 @@
-# WebAgent Task Design Plan
 
-This document defines a practical, reusable scheme for designing WebArena-style tasks. It is aligned with the goals of Go-Browse, SynthAgent, and WebTraverse: diverse, executable, and verifiable tasks with controlled difficulty and coverage across websites.
+# 🏗️ Stage 3: "Plan & Think" SFT Synthesis Pipeline
 
-## Scope
-- Target websites: shopping, shopping_admin, reddit, gitlab, map.
-- Primary goal: produce tasks that are feasible, verifiable, and varied.
-- Output format: JSONL tasks (one task per line) plus optional summary reports.
+> **Objective:** A modular SFT data synthesis pipeline driven by two cognitive agent roles:
+> 1. **PlanSynthesizer (Macro Agent):** Reverse-engineers the **Global Plan** from the full trajectory.
+> 2. **ThoughtSynthesizer (Micro Agent):** Generates the **Thought (Reasoning)** and action for each step based on the plan.
+> **Architecture:** Strategy Pattern with Abstract Base Classes (ABCs) located in `src/webtraverse/agents`.
+> 
+> 
 
-## Task Schema (JSONL)
-Required fields:
-- site: string or array of strings (for cross-site tasks)
-- role: string (user persona)
-- intent: string (high-level intent)
-- difficulty: "L1" | "L2" | "L3" | "L4" | "L5"
-- cross_site: boolean
-- task: string (natural language instruction)
-- constraints: array of strings
-- entities: array of strings (concrete entities or placeholders)
-- success_criteria: string (verifiable completion)
-- notes: string (optional)
+## 📂 1. Directory Structure (Agents Layer)
 
-## Difficulty Levels
-- L1: single-step action or single-page info lookup.
-- L2: multi-step within same site (search -> filter -> open -> confirm).
-- L3: multi-constraint or aggregation (sort + filter + compare/calc).
-- L4: multi-entity workflow within a site (create + configure + review).
-- L5: cross-site workflow (collect -> transfer -> publish or report).
+Place the synthesis logic where it belongs: inside the `agents` module, as they are essentially LLM-driven agents.
 
-## Cross-Site Task Matrix (Allowed)
-- reddit -> gitlab: collect links or content and write to repo.
-- gitlab -> reddit: promote repo, post announcement with repo details.
-- shopping -> reddit: summarize reviews or product info and post.
-- map -> reddit: route or POI findings posted to a forum.
-- map -> shopping: route/POI info used to make a purchase decision.
+* [ ] **Create Sub-package**: `src/webtraverse/agents/synthesis/`
+* *Rationale:* Keeps the main `agents/` folder clean while grouping synthesis-specific logic.
+* `__init__.py`: Expose the synthesizer classes.
+* `base.py`: Abstract Base Classes (Interfaces).
+* `planning.py`: Implementations for "Composite" Mode (Tier 2 - Vibe & Planning).
+* `atomic.py`: Implementations for "Atomic" Mode (Tier 1 - Single Step).
 
-## Intent Taxonomy (by Site and Role)
-### shopping (buyer)
-- Discover/Compare: browse, search, filter, sort, compare.
-- Purchase: add to cart, checkout, reorder, modify address.
-- Post-purchase: review, refund, order status, return request.
-- Budget/Analytics: spend summaries by period/category.
 
-### shopping_admin (merchant/operator)
-- Catalog: create product, edit description, disable product.
-- Inventory: update stock, mark out of stock, receive shipment.
-- Pricing/Promotion: price rules, discounts, sales.
-- Review/Support: approve reviews, respond to complaints.
-- Analytics: reports, top products, search terms.
 
-### reddit (user/moderator)
-- Consume: search, open threads, subscribe, upvote/downvote.
-- Contribute: post, comment, ask question, create forum.
-- Moderation: update sidebar, manage settings.
+## 🧬 2. Base Classes (The Interface)
 
-### gitlab (developer/pm)
-- Repo lifecycle: create repo, apply template, set license.
-- Issue/MR flow: create issue, assign, review, comment.
-- Collaboration: invite members, set status, follow accounts.
-- Analytics: commits, top contributors, activity summaries.
+Define the contract in `src/webtraverse/agents/synthesis/base.py`.
 
-### map (traveler)
-- Navigation: route, travel time, compare modes.
-- POI discovery: nearby places, shortest walk, coordinates.
-- Multi-stop: optimal routing across several locations.
+* [ ] **Class `BasePlanSynthesizer**`:
+* **Role**: The "Architect Agent". Looks at the completed history to hallucinate the goal.
+* `__init__(self, config: Dict, llm: LLM)`
+* `run(self, trace_summary: str, metadata: Dict) -> Dict`
+* *Contract*: Must return `{'task': str, 'global_plan': List[str], 'persona': str}`.
 
-## Task Design Rules
-- Must be executable using real UI actions supported by the site.
-- Prefer verifiable outputs (numbers, names, order ids, post titles).
-- Avoid ambiguous phrasing (e.g., "find something nice").
-- Respect site constraints and avoid external web access.
-- For cross-site tasks, define explicit source -> target flow.
 
-## Recommended Task Mix (per batch)
-- L1: 25%
-- L2: 35%
-- L3: 25%
-- L4: 10%
-- L5: 5%
-Cross-site tasks should be sparse and explicit.
+* [ ] **Class `BaseThoughtSynthesizer**`:
+* **Role**: The "Executor Agent". Looks at the current state to reason.
+* `__init__(self, config: Dict, llm: LLM)`
+* `run(self, plan_context: Dict, obs: str, action: Dict, history: List) -> Dict`
+* *Contract*: Must return `{'current_plan_step': str, 'thought': str, 'action_instruction': str}`.
 
-## Task Generation Prompt (English)
+
+
+## 🧠 3. Strategies (Implementations)
+
+Implement the logic in `src/webtraverse/agents/synthesis/`.
+
+### A. The Planning Strategy (Composite/Tier 2)
+
+* [ ] **File**: `src/webtraverse/agents/synthesis/planning.py`
+* **Class `CompositePlanSynthesizer**` (Inherits Base):
+* **Input**: Full Trace + Vibe Config (Few-shot).
+* **Prompt Logic**: "Reverse-engineer the user's **Global Plan** (3-5 steps)."
+* **Output**: Structured Plan + Persona.
+
+
+* **Class `CompositeThoughtSynthesizer**` (Inherits Base):
+* **Input**: Global Plan + History + Obs.
+* **Prompt Logic**: "You are [Persona]. Plan is [Plan]. **Think**: Which step is active? Why this action?"
+* **Output**: JSON with `current_plan_step` and `thought`.
+
+
+
+
+
+### B. The atomic Strategy (Atomic/Tier 1)
+
+* [ ] **File**: `src/webtraverse/agents/synthesis/atomic.py`
+* **Class `AtomicPlanSynthesizer**` (Inherits Base):
+* **Logic**: Returns a null plan or simple "Follow instructions" task. Used when we only train UI navigation.
+
+
+* **Class `AtomicThoughtSynthesizer**` (Inherits Base):
+* **Input**: Obs + Action Element (No History).
+* **Prompt Logic**: "Describe this UI action as a precise command (e.g., 'Click the blue Submit button')."
+* **Output**: `thought` focuses purely on visual element identification.
+
+
+
+
+
+### C. (Future) Custom Extensions
+
+* *Note:* To add a "Failure Analysis" mode, create `src/webtraverse/agents/synthesis/failure.py` and inherit from the Base classes.
+
+## 🧾 3.5 Prompt Management (explicit)
+
+Keep prompts first-class and consistent with the existing `PromptManager`.
+
+* [ ] Add prompt templates under `src/webtraverse/prompts/templates/`:
+  * `plan_synthesis.txt` (for PlanSynthesizer) and `thought_synthesis.txt` (for ThoughtSynthesizer), mirroring the Storyteller/Actor wording.
+  * Keep them builder-friendly (JSON-only outputs; slots for vibe, examples, trace bullets, plan, history, ax excerpt, ground-truth action).
+* [ ] Extend `PromptManager` to load these templates and expose builders (e.g., `plan_synthesis`, `thought_synthesis`); allow overrides via `prompts_dir`/`prompt_overrides` like existing stages.
+* [ ] Agents receive a `PromptManager` (or a tiny `SynthesisPromptProvider`) instead of hardcoded strings, so CLI/StageRunner can swap prompt roots per site/domain.
+* [ ] Add config knobs in `task_synthesis` stage: `prompts.prompts_dir`, `prompts.prompt_overrides`, `prompts.prompt_site`, `prompts.prompt_style` (optional style tag to choose variant), with sane defaults matching current prompt system.
+* [ ] Add unit smoke tests for the two new builders to ensure placeholders render and JSON-only guidance is preserved.
+
+## 🛠️ 4. Data Utilities (Sampling)
+
+Logic to prepare data for the agents.
+
+* [ ] **Update `src/webtraverse/io/task_synthesis_loader.py**`
+* **Function**: `load_and_sample(..., mode="composite"|"atomic")`
+* **Composite Mode**:
+* Reconstructs full trajectories (Root -> Leaf).
+* Filters by depth (e.g., min 3, max 10 steps).
+
+
+* **Atomic Mode**:
+* Iterates all edges independently.
+* Provides context-free (Obs, Action) pairs.
+
+
+
+
+
+## 🚀 5. Pipeline Stage (Orchestration)
+
+The stage runner acts as the **Factory**, instantiating the right Agent strategy based on config.
+
+* [ ] **Update `src/webtraverse/pipeline/task_synthesis.py**`
+* **Config Schema**:
+```yaml
+stage:
+  kind: task_synthesis
+  # Strategy Selection (Python Class Paths)
+  plan_agent: "src.webtraverse.agents.synthesis.planning.CompositePlanSynthesizer"
+  thought_agent: "src.webtraverse.agents.synthesis.planning.CompositeThoughtSynthesizer"
+
+  # Runtime Config
+  agent_config:
+     depth_range: [3, 10]
+     vibe_config_path: "configs/vibe_config.json"
+
 ```
-You are a WebArena task generator. Produce tasks based on the given
-site(s) and role. Follow these rules:
-1) Tasks must be feasible on the target site(s).
-2) Each task must include clear, verifiable goals and constraints.
-3) Avoid vague goals and unsupported site features.
-4) Assign a difficulty level L1-L5 and cross_site true/false.
-5) Output JSONL with fields:
-   site, role, intent, difficulty, cross_site, task,
-   constraints, entities, success_criteria, notes.
-Generate tasks with this mix: L1 25%, L2 35%, L3 25%, L4 10%, L5 5%.
-Use cross-site only for allowed pairs.
-```
 
-## Task Summary/QA Prompt (English)
-```
-You are a task set reviewer. Given JSONL tasks, provide:
-1) Distribution by site/role/intent/difficulty/cross_site.
-2) Duplicate or near-duplicate tasks (point out similarity).
-3) Feasibility risks (missing preconditions, unclear goals, unsupported UI).
-4) Coverage gaps (missing intent types or difficulty tiers).
-5) Ten new task directions (only directions, not full tasks).
-Return Markdown with clear section titles.
-```
 
-## Optional Template Cleanup for intent_templates.json
-- Normalize slots (order_id, repo, subreddit, product, etc).
-- Merge duplicates and unify phrasing.
-- Fix typos and grammar.
-- Tag each template with site and intent for controlled sampling.
+* **Execution Flow**:
+1. **Load Agents**: Dynamically import and instantiate the `PlanSynthesizer` and `ThoughtSynthesizer` classes specified in YAML.
+2. **Macro Phase (Plan)**:
+* For each sampled trajectory:
+* `plan_data = plan_agent.run(full_trace)`
+
+
+3. **Micro Phase (Think)**:
+* For each step in trajectory:
+* `sft_frame = thought_agent.run(plan_data, obs, action)`
+
+
+4. **Save**: Write to `outputs/<run_id>/task_synthesis/sft_dataset.jsonl`.
+
+
+
+
+
+## ✅ 6. Validation
+
+* [ ] **Unit Test**: Create `tests/agents/test_synthesis_agents.py` to verify the Base Classes contract.
+* [ ] **Integration Check**: Verify that `CompositeThoughtSynthesizer` correctly receives the `global_plan` generated by `CompositePlanSynthesizer`.

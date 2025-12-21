@@ -13,6 +13,7 @@ from ..core.models import ActionSpec
 from ..extractors import Interaction
 from ..io import NodeArtifactWriter
 from .explorer import ReplayTreeExplorer
+from .driver_manager import DriverManager
 
 logger = logging.getLogger(__name__)
 
@@ -151,6 +152,9 @@ class FineGrainedExplorer(ReplayTreeExplorer):
         per_node: int = 4,
         node_output_dir: Optional[Path] = None,
         prompt_log_path: Optional[Path] = None,
+        driver_manager: Optional[DriverManager] = None,
+        fingerprint_fn=None,
+        use_signal_guard: bool = False,
     ):
         super().__init__(
             driver=driver,
@@ -164,6 +168,9 @@ class FineGrainedExplorer(ReplayTreeExplorer):
             annotator=None,
             require_ax_id=False,
             phase="fine-grained",
+            driver_manager=driver_manager,
+            fingerprint_fn=fingerprint_fn,
+            use_signal_guard=use_signal_guard,
         )
         self.per_node = per_node
         self.prompt_log_path = prompt_log_path
@@ -186,7 +193,10 @@ class FineGrainedExplorer(ReplayTreeExplorer):
     def close(self):
         if self._prompt_writer:
             self._prompt_writer.close()
-        self.driver.close()
+        if self.driver_manager:
+            self.driver_manager.close_all()
+        else:
+            self.driver.close()
 
     def explore_from_seeds(
         self,
@@ -201,7 +211,8 @@ class FineGrainedExplorer(ReplayTreeExplorer):
         # mark existing states to avoid re-adding them
         self._warm_deduper(graph)
         frontier = deque()
-
+        self._stop_event.clear()
+        self._interrupted = False
         for seed in seeds:
             if len(graph.nodes) >= self.max_nodes:
                 break
@@ -209,48 +220,57 @@ class FineGrainedExplorer(ReplayTreeExplorer):
             if seed_id is not None:
                 frontier.append((seed_id, 0))
 
-        while frontier and len(graph.nodes) < self.max_nodes:
-            node_id, fine_depth = frontier.popleft()
-            node = graph.nodes[node_id]
-            if fine_depth >= self.max_depth:
-                continue
-
-            page_obs = self.driver.restore(node.url, node.storage_state)
-            self.visit_counts[canonicalize_url(page_obs.url)] += 1
-            interactions = self._collect_interactions(node, page_obs)
-            if len(interactions) == 0:
-                self._dump_debug_html(node, page_obs)
-                continue
-
-            ranked = self._rank_and_sample(node, interactions, getattr(page_obs, "ax_tree_text", None))
-            self._log_prompt(node, interactions)
-
-            taken = 0
-            for interaction in ranked:
-                if taken >= self.per_node:
-                    break
-                child_id = self._execute_and_record(graph, node, interaction, allowed_host)
-                if child_id is not None:
-                    frontier.append((child_id, fine_depth + 1))
-                    taken += 1
-
-            self.driver.restore(node.url, node.storage_state)
-
-        logger.info("Finished fine-grained exploration: %d nodes, %d edges", len(graph.nodes), len(graph.edges))
-        self.stage_stats["seed_nodes"] = len(seeds)
-        self.stage_stats["novel_nodes"] = max(0, self.stage_stats["new_nodes"])
-        if hasattr(self.policy, "call_count"):
-            prompt_tokens = getattr(self.policy, "total_prompt_tokens", 0)
-            completion_tokens = getattr(self.policy, "total_completion_tokens", 0)
-            cost = self._estimate_cost(getattr(self.policy, "model", ""), prompt_tokens, completion_tokens)
-            logger.info(
-                "LLM policy stats: calls=%s prompt_tokens=%s completion_tokens=%s est_cost=$%.4f",
-                getattr(self.policy, "call_count", "N/A"),
-                prompt_tokens,
-                completion_tokens,
-                cost,
-            )
-        self._save_selection_state()
+        with self._signal_guard():
+            try:
+                while frontier and len(graph.nodes) < self.max_nodes and not self._stop_event.is_set():
+                    node_id, fine_depth = frontier.popleft()
+                    node = graph.nodes[node_id]
+                    if fine_depth >= self.max_depth:
+                        continue
+                    page_obs = self.driver.restore(node.url, node.storage_state)
+                    self.visit_counts[canonicalize_url(page_obs.url)] += 1
+                    interactions = self._collect_interactions(node, page_obs)
+                    if len(interactions) == 0:
+                        self._dump_debug_html(node, page_obs)
+                        continue
+                    ranked = self._rank_and_sample(node, interactions, getattr(page_obs, "ax_tree_text", None))
+                    self._log_prompt(node, interactions)
+                    taken = 0
+                    for interaction in ranked:
+                        if self._stop_event.is_set():
+                            break
+                        if taken >= self.per_node:
+                            break
+                        child_id = self._execute_and_record(graph, node, interaction, allowed_host)
+                        if child_id is not None:
+                            frontier.append((child_id, fine_depth + 1))
+                            taken += 1
+                    if self._stop_event.is_set():
+                        break
+                    try:
+                        self.driver.restore(node.url, node.storage_state)
+                    except Exception:
+                        pass
+            except KeyboardInterrupt:
+                self._stop_event.set()
+                self._interrupted = True
+                logger.warning("Fine-grained exploration interrupted; partial graph will be flushed.")
+            finally:
+                logger.info("Finished fine-grained exploration: %d nodes, %d edges", len(graph.nodes), len(graph.edges))
+                self.stage_stats["seed_nodes"] = len(seeds)
+                self.stage_stats["novel_nodes"] = max(0, self.stage_stats["new_nodes"])
+                if hasattr(self.policy, "call_count"):
+                    prompt_tokens = getattr(self.policy, "total_prompt_tokens", 0)
+                    completion_tokens = getattr(self.policy, "total_completion_tokens", 0)
+                    cost = self._estimate_cost(getattr(self.policy, "model", ""), prompt_tokens, completion_tokens)
+                    logger.info(
+                        "LLM policy stats: calls=%s prompt_tokens=%s completion_tokens=%s est_cost=$%.4f",
+                        getattr(self.policy, "call_count", "N/A"),
+                        prompt_tokens,
+                        completion_tokens,
+                        cost,
+                    )
+                self._save_selection_state()
         return graph
 
     def _add_seed_node(self, graph: ReplayGraph, seed: SeedNode, source_graph_path: str) -> Optional[int]:
@@ -300,6 +320,8 @@ class FineGrainedExplorer(ReplayTreeExplorer):
         return node_id
 
     def _execute_and_record(self, graph: ReplayGraph, node, interaction: Interaction, allowed_host: str, driver=None) -> Optional[int]:
+        if self._stop_event.is_set():
+            return None
         driver = driver or self.driver
         spec = ActionSpec.from_interaction(interaction)
         target_host = urlparse(interaction.target_url or "").netloc if interaction.target_url else allowed_host
@@ -388,8 +410,14 @@ class FineGrainedExplorer(ReplayTreeExplorer):
         self.url_state_index[url_node_id][state_id] = node_id
 
     def _fingerprint_obs(self, obs) -> str:
-        axtree_text = getattr(obs, "ax_tree_text", None)
-        base_hash = fingerprint_axtree(axtree_text) if axtree_text else fingerprint_dom(getattr(obs, "html", "") or "")
+        if getattr(self, "_fingerprint_fn", None):
+            try:
+                base_hash = self._fingerprint_fn(obs)
+            except Exception:
+                base_hash = fingerprint_dom(getattr(obs, "html", "") or "")
+        else:
+            axtree_text = getattr(obs, "ax_tree_text", None)
+            base_hash = fingerprint_axtree(axtree_text) if axtree_text else fingerprint_dom(getattr(obs, "html", "") or "")
         canon = canonicalize_url(getattr(obs, "url", ""))
         payload = f"{canon}|{base_hash}"
         try:

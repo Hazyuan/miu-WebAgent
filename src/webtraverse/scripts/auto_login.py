@@ -9,7 +9,12 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-from ..env import load_env
+try:
+    from webtraverse.env import load_env  # absolute import for -m usage
+except Exception:  # pragma: no cover - fallback when run as script
+    import sys
+    sys.path.append(str(Path(__file__).resolve().parents[2]))
+    from webtraverse.env import load_env
 
 load_env()
 
@@ -26,7 +31,7 @@ if DATASET not in ["webarena", "visualwebarena"]:
 
 if DATASET == "webarena":
     REDDIT = os.environ.get("REDDIT", "")
-    SHOPPING = os.environ.get("SHOPPING", "")
+    SHOPPING = os.environ.get("SHOPPING", "") or os.environ.get("HOMEPAGE", "")
     SHOPPING_ADMIN = os.environ.get("SHOPPING_ADMIN", "")
     GITLAB = os.environ.get("GITLAB", "")
     WIKIPEDIA = os.environ.get("WIKIPEDIA", "")

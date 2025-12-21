@@ -7,8 +7,10 @@ run:
 
   driver:
     mode: scriptenv
-    storage_state: "/Users/houshuyang/Desktop/Muhan Lab/miu-WebAgent/auth/shopping_state.json"
+    storage_state: null       # null => auto_login 尝试生成
     timeout_ms: 120000
+    pool_size: 2
+    warmup_pool: true
 
   prompts:
     prompts_dir: src/webtraverse/prompts/templates
@@ -23,10 +25,10 @@ run:
     - name: base
       explore:
         max_depth: 3
-        max_nodes: 4        # per iteration cap for new nodes in base stage
+        max_nodes: 32       # per iteration cap for new nodes in base stage
         per_page: 8
         dedup_mode: both
-        concurrency: 1
+        concurrency: 2
       policy:
         name: category-llm
         model: gpt-4o-mini
@@ -38,7 +40,7 @@ run:
       seed_limit: 32
       explore:
         max_depth: 1
-        max_nodes: 4        # per iteration cap for new nodes in fine stage
+        max_nodes: 32       # per iteration cap for new nodes in fine stage
         per_node: 4
         dedup_mode: axtree
       policy:

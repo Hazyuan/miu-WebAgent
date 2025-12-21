@@ -3,6 +3,8 @@ from __future__ import annotations
 import logging
 import queue
 import threading
+import signal
+from contextlib import contextmanager, nullcontext
 from collections import deque, defaultdict
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -14,6 +16,7 @@ from ..extractors import Interaction, extract_interactions, extract_webarena_act
 from ..io import NodeArtifactWriter
 from ..llm.costs import estimate_cost
 from .annotate import AnnotationPipeline
+from .driver_manager import DriverManager
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +41,9 @@ class ReplayTreeExplorer:
         concurrency: int = 1,
         driver_factory: Optional[Callable[[], Any]] = None,
         phase: str = "base",
+        driver_manager: Optional[DriverManager] = None,
+        fingerprint_fn: Optional[Callable[[object], str]] = None,
+        use_signal_guard: bool = False,
     ):
         self.driver = driver
         self.policy = policy
@@ -50,7 +56,9 @@ class ReplayTreeExplorer:
         self.require_ax_id = require_ax_id
         self.concurrency = max(1, concurrency)
         self.driver_factory = driver_factory
+        self.driver_manager = driver_manager
         self.phase = phase
+        self._fingerprint_fn = fingerprint_fn
         self._artifact_writer = NodeArtifactWriter(node_output_dir)
         self.visit_counts = defaultdict(int)
         self.explored_hashes: set[tuple[str, str]] = set()
@@ -64,8 +72,37 @@ class ReplayTreeExplorer:
         self._all_drivers: set[Any] = set()
         # ensure main driver is tracked for cleanup when using a pool
         self._all_drivers.add(self.driver)
+        if self.driver_manager:
+            self.driver_manager.register(self.driver)
         self._interrupted = False
         self._load_selection_state()
+        self._use_signal_guard = use_signal_guard
+
+    @contextmanager
+    def _signal_guard(self):
+        """
+        Handle SIGINT/SIGTERM to request stop while preserving previous handlers.
+        """
+        def handler(signum, frame):
+            logger.warning("Received signal %s; requesting graceful shutdown.", signum)
+            self._stop_event.set()
+            self._interrupted = True
+
+        watched = (signal.SIGINT, signal.SIGTERM)
+        previous = {sig: signal.getsignal(sig) for sig in watched}
+        for sig in watched:
+            try:
+                signal.signal(sig, handler)
+            except Exception:
+                pass
+        try:
+            yield
+        finally:
+            for sig, old in previous.items():
+                try:
+                    signal.signal(sig, old)
+                except Exception:
+                    pass
 
     def _get_driver(self):
         """
@@ -74,6 +111,8 @@ class ReplayTreeExplorer:
         """
         if self.concurrency <= 1:
             return self.driver
+        if self.driver_manager:
+            return self.driver_manager.acquire(self._driver_local)
         if not self.driver_factory:
             raise RuntimeError("driver_factory is required when concurrency>1")
         drv = getattr(self._driver_local, "driver", None)
@@ -85,6 +124,9 @@ class ReplayTreeExplorer:
         return drv
 
     def _close_all_drivers(self):
+        if self.driver_manager:
+            self.driver_manager.close_all()
+            return
         seen = set()
         with self._drivers_lock:
             drivers = list(self._all_drivers)
@@ -121,31 +163,33 @@ class ReplayTreeExplorer:
         self._interrupted = False
         allowed_host = urlparse(base_url).netloc
         graph = ReplayGraph(root_url=base_url)
-        try:
-            root_id = self._init_root_node(graph, base_url)
-            if self.concurrency > 1:
-                self._explore_parallel(graph, allowed_host, root_id)
-            else:
-                self._explore_sequential(graph, allowed_host, root_id)
-        except KeyboardInterrupt:
-            self._interrupted = True
-            self._stop_event.set()
-            logger.warning("Exploration interrupted by user; saving partial graph with %d nodes.", len(graph.nodes))
-        finally:
-            logger.info("Finished exploration: %d nodes, %d edges", len(graph.nodes), len(graph.edges))
-            self._save_selection_state()
-            if hasattr(self.policy, "call_count"):
-                prompt_tokens = getattr(self.policy, "total_prompt_tokens", 0)
-                completion_tokens = getattr(self.policy, "total_completion_tokens", 0)
-                cost = self._estimate_cost(getattr(self.policy, "model", ""), prompt_tokens, completion_tokens)
-                logger.info(
-                    "LLM policy stats: calls=%s \033[36mprompt_tokens=%s completion_tokens=%s\033[0m \033[35mest_cost=$%.4f\033[0m",
-                    getattr(self.policy, "call_count", "N/A"),
-                    prompt_tokens,
-                    completion_tokens,
-                    cost,
-                )
-            self._close_all_drivers()
+        guard = self._signal_guard() if self._use_signal_guard else nullcontext()
+        with guard:
+            try:
+                root_id = self._init_root_node(graph, base_url)
+                if self.concurrency > 1:
+                    self._explore_parallel(graph, allowed_host, root_id)
+                else:
+                    self._explore_sequential(graph, allowed_host, root_id)
+            except KeyboardInterrupt:
+                self._interrupted = True
+                self._stop_event.set()
+                logger.warning("Exploration interrupted by user; saving partial graph with %d nodes.", len(graph.nodes))
+            finally:
+                logger.info("Finished exploration: %d nodes, %d edges", len(graph.nodes), len(graph.edges))
+                self._save_selection_state()
+                if hasattr(self.policy, "call_count"):
+                    prompt_tokens = getattr(self.policy, "total_prompt_tokens", 0)
+                    completion_tokens = getattr(self.policy, "total_completion_tokens", 0)
+                    cost = self._estimate_cost(getattr(self.policy, "model", ""), prompt_tokens, completion_tokens)
+                    logger.info(
+                        "LLM policy stats: calls=%s \033[36mprompt_tokens=%s completion_tokens=%s\033[0m \033[35mest_cost=$%.4f\033[0m",
+                        getattr(self.policy, "call_count", "N/A"),
+                        prompt_tokens,
+                        completion_tokens,
+                        cost,
+                    )
+                self._close_all_drivers()
         return graph
 
     def _init_root_node(self, graph: ReplayGraph, base_url: str) -> int:
@@ -199,31 +243,33 @@ class ReplayTreeExplorer:
         allowed_host = urlparse(base_url).netloc
         self._warm_deduper(graph)
         frontier = deque([nid for nid in frontier_node_ids if nid in graph.nodes])
-        try:
-            while frontier and len(graph.nodes) < self.max_nodes and not self._stop_event.is_set():
-                node_id = frontier.popleft()
-                node = graph.nodes[node_id]
-                children = self._explore_node(graph, node, allowed_host, driver=self.driver)
-                frontier.extend(children)
-        except KeyboardInterrupt:
-            self._stop_event.set()
-            self._interrupted = True
-            logger.warning("Seeded exploration interrupted; partial graph will be flushed.")
-        finally:
-            logger.info("Finished exploration: %d nodes, %d edges", len(graph.nodes), len(graph.edges))
-            self._save_selection_state()
-            if hasattr(self.policy, "call_count"):
-                prompt_tokens = getattr(self.policy, "total_prompt_tokens", 0)
-                completion_tokens = getattr(self.policy, "total_completion_tokens", 0)
-                cost = self._estimate_cost(getattr(self.policy, "model", ""), prompt_tokens, completion_tokens)
-                logger.info(
-                    "LLM policy stats: calls=%s \033[36mprompt_tokens=%s completion_tokens=%s\033[0m \033[35mest_cost=$%.4f\033[0m",
-                    getattr(self.policy, "call_count", "N/A"),
-                    prompt_tokens,
-                    completion_tokens,
-                    cost,
-                )
-            self._close_all_drivers()
+        guard = self._signal_guard() if self._use_signal_guard else nullcontext()
+        with guard:
+            try:
+                while frontier and len(graph.nodes) < self.max_nodes and not self._stop_event.is_set():
+                    node_id = frontier.popleft()
+                    node = graph.nodes[node_id]
+                    children = self._explore_node(graph, node, allowed_host, driver=self.driver)
+                    frontier.extend(children)
+            except KeyboardInterrupt:
+                self._stop_event.set()
+                self._interrupted = True
+                logger.warning("Seeded exploration interrupted; partial graph will be flushed.")
+            finally:
+                logger.info("Finished exploration: %d nodes, %d edges", len(graph.nodes), len(graph.edges))
+                self._save_selection_state()
+                if hasattr(self.policy, "call_count"):
+                    prompt_tokens = getattr(self.policy, "total_prompt_tokens", 0)
+                    completion_tokens = getattr(self.policy, "total_completion_tokens", 0)
+                    cost = self._estimate_cost(getattr(self.policy, "model", ""), prompt_tokens, completion_tokens)
+                    logger.info(
+                        "LLM policy stats: calls=%s \033[36mprompt_tokens=%s completion_tokens=%s\033[0m \033[35mest_cost=$%.4f\033[0m",
+                        getattr(self.policy, "call_count", "N/A"),
+                        prompt_tokens,
+                        completion_tokens,
+                        cost,
+                    )
+                self._close_all_drivers()
         return graph
 
     def _explore_sequential(self, graph: ReplayGraph, allowed_host: str, root_id: int) -> None:
@@ -384,8 +430,19 @@ class ReplayTreeExplorer:
         return interactions
 
     def _update_node_valid_actions(self, node_id: int, interactions: List[Interaction]):
-        # placeholder for future metadata persistence; currently no-op
-        return
+        try:
+            # Persist count of valid actions for quick stats/debugging.
+            node_dir = self.node_output_dir / f"node_{node_id}" if self.node_output_dir else None
+            if node_dir and node_dir.exists():
+                meta_path = node_dir / "meta.json"
+                import json
+
+                data = json.loads(meta_path.read_text(encoding="utf-8"))
+                data["valid_actions_count"] = len(interactions)
+                meta_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        except Exception:
+            # best effort; avoid blocking exploration
+            return
 
     def _rank_and_sample(
         self,
@@ -541,8 +598,15 @@ class ReplayTreeExplorer:
             logger.warning("Failed to write debug HTML for node %d: %s", node.node_id, exc)
 
     def _fingerprint_obs(self, obs) -> str:
-        base_hash = fingerprint_dom(getattr(obs, "html", "") or "")
         canon = canonicalize_url(getattr(obs, "url", ""))
+        base_hash = None
+        try:
+            if self._fingerprint_fn:
+                base_hash = self._fingerprint_fn(obs)
+            else:
+                base_hash = fingerprint_dom(getattr(obs, "html", "") or "")
+        except Exception:
+            base_hash = fingerprint_dom(getattr(obs, "html", "") or "")
         payload = f"{canon}|{base_hash}"
         try:
             import hashlib

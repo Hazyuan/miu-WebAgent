@@ -2,22 +2,24 @@
 name = "webtraverse"
 version = "0.1.0"
 description = "WebTraverse: outward tree search and replay graph builder starting from a base URL."
-requires-python = ">=3.10"
+requires-python = ">3.10,<3.11"
 dependencies = [
     "beautifulsoup4>=4.12",
-    "browsergym",
+    # browsergym-dependent exploration kept optional to avoid heavy GPU deps; install extra 'browsergym' if needed.
     "httpx[socks]>=0.27",
     "python-dotenv>=1.0",
     "PyYAML>=6.0",
     "playwright>=1.44.0",
     "tqdm>=4.66",
+    "beartype>=0.12.0",
+    "gymnasium>=1.2.3",
+    "numpy>=2.2.6",
+    "pillow>=10.3.0",
+    "openai>=2.14.0",
 ]
 
 [project.scripts]
-webtraverse-search = "webtraverse.scripts.run_outward_search:main"
-outward-search = "webtraverse.scripts.run_outward_search:main"
-webtraverse-base = "webtraverse.scripts.run_base_stage:main"
-webtraverse-fine = "webtraverse.scripts.run_fine_grained_stage:main"
+webtraverse-iter = "webtraverse.scripts.run_iterative:main"
 
 [project.optional-dependencies]
 # Use this extra to enable BrowserGym-powered crawling.
@@ -42,4 +44,4 @@ package = true
 members = ["."]
 
 [tool.uv.sources]
-browsergym = { path = "../BrowserGym/browsergym", editable = true }
+browsergym = { path = "/home/heziyuan/new/BrowserGym/browsergym", editable = true }
