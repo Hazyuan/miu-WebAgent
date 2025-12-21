@@ -38,6 +38,7 @@ class ReplayTreeExplorer:
         concurrency: int = 1,
         driver_factory: Optional[Callable[[], Any]] = None,
         phase: str = "base",
+        action_format: str | None = None,
     ):
         self.driver = driver
         self.policy = policy
@@ -68,6 +69,32 @@ class ReplayTreeExplorer:
         self.bandit_params: Dict[int, Dict[str, float]] = {}
         self._bandit_lock = threading.Lock()
         self._load_selection_state()
+        self.action_format = self._resolve_action_format(action_format)
+
+    def _resolve_action_format(self, action_format: Optional[str]) -> str:
+        """
+        Decide how to format action templates/labels (browsergym vs axtree).
+        """
+        fmt = (action_format or "auto").lower()
+        if fmt in {"browsergym", "webarena"}:
+            return "browsergym"
+        if fmt in {"axtree", "ax"}:
+            return "axtree"
+        # auto-infer from driver type
+        try:
+            from ..drivers import BrowserGymRunner
+            from ..drivers import ScriptEnvDriver
+            from ..drivers import PlaywrightDriver
+        except Exception:
+            BrowserGymRunner = ScriptEnvDriver = PlaywrightDriver = None
+
+        if BrowserGymRunner and isinstance(self.driver, BrowserGymRunner):
+            return "browsergym"
+        if ScriptEnvDriver and isinstance(self.driver, ScriptEnvDriver):
+            return "axtree"
+        if PlaywrightDriver and isinstance(self.driver, PlaywrightDriver):
+            return "axtree"
+        return "browsergym"
 
     def _get_driver(self):
         """
@@ -142,6 +169,7 @@ class ReplayTreeExplorer:
                 "explored_hashes": list(self.explored_hashes),
                 "visit_counts": dict(self.visit_counts),
                 "node_trace": list(node.trace),
+                "action_format": self.action_format,
             }
         if axtree_text:
             context["axtree_text"] = axtree_text
@@ -190,6 +218,8 @@ class ReplayTreeExplorer:
     def _init_root_node(self, graph: ReplayGraph, base_url: str) -> int:
         driver = self._get_driver()
         root_obs = driver.reset(base_url)
+        root_ax_tree = getattr(root_obs, "ax_tree_text", None) or ""
+        root_ax_hash = fingerprint_axtree(root_ax_tree) if root_ax_tree else None
         with self._state_lock:
             self.visit_counts[canonicalize_url(root_obs.url)] += 1
             root_dom = self._fingerprint_obs(root_obs)
@@ -204,6 +234,7 @@ class ReplayTreeExplorer:
                 trace=[],
                 metadata={
                     "ax_nodes_count": len(getattr(root_obs, "ax_nodes", []) or []),
+                    "ax_tree_hash": root_ax_hash,
                     "valid_actions": [],
                     "qa": [],
                 },
@@ -345,6 +376,9 @@ class ReplayTreeExplorer:
             return ([], 0, 0)
 
         page_obs = driver.restore(node.url, node.storage_state)
+        parent_ax_tree_text = getattr(page_obs, "ax_tree_text", None) or ""
+        parent_ax_tree_hash = fingerprint_axtree(parent_ax_tree_text) if parent_ax_tree_text else None
+        self._refresh_node_artifacts(graph, node, page_obs, parent_ax_tree_hash)
         with self._state_lock:
             self.visit_counts[canonicalize_url(page_obs.url)] += 1
         logger.info("Exploring node_id=%d depth=%d url=%s", node.node_id, node.depth, node.url)
@@ -365,7 +399,15 @@ class ReplayTreeExplorer:
                 break
             if taken >= self.per_page:
                 break
-            child_id = self._execute_and_record(graph, node, interaction, allowed_host, driver=driver)
+            child_id = self._execute_and_record(
+                graph,
+                node,
+                interaction,
+                allowed_host,
+                driver=driver,
+                parent_ax_tree_text=parent_ax_tree_text,
+                parent_ax_tree_hash=parent_ax_tree_hash,
+            )
             if child_id is not None:
                 children.append(child_id)
                 successes += 1
@@ -384,12 +426,12 @@ class ReplayTreeExplorer:
 
     def _mark_unclickable(self, url: str, interaction: Interaction):
         spec = ActionSpec.from_interaction(interaction)
-        h = (canonicalize_url(url), spec.to_edge_label())
+        h = (canonicalize_url(url), spec.to_edge_label(self.action_format))
         with self._state_lock:
             self.unclickable_hashes.add(h)
 
     def _mark_explored(self, url: str, spec: ActionSpec):
-        h = (canonicalize_url(url), spec.to_edge_label())
+        h = (canonicalize_url(url), spec.to_edge_label(self.action_format))
         with self._state_lock:
             self.explored_hashes.add(h)
 
@@ -412,7 +454,13 @@ class ReplayTreeExplorer:
             except Exception:
                 use_webarena_props = False
 
-        if use_webarena_props:
+        if self.action_format == "browsergym":
+            if not use_webarena_props:
+                logger.warning(
+                    "action_format=browsergym but extra_props missing or unrecognized; skip interactions for url=%s",
+                    node.url,
+                )
+                return []
             interactions = extract_webarena_actions(extra_props, base_url=node.url)
             interactions = interactions or []
             logger.info("Found %d actions from extra properties", len(interactions))
@@ -421,6 +469,9 @@ class ReplayTreeExplorer:
             interactions = [i for i in interactions if i.target_url]
             logger.info("Filtered to navigational actions: %d -> %d", nav_before, len(interactions))
         else:
+            if self.action_format == "axtree" and not getattr(page_obs, "ax_nodes", None):
+                logger.warning("action_format=axtree but AX nodes missing; skipping interactions for url=%s", node.url)
+                return []
             interactions = extract_interactions(
                 page_obs.html,
                 base_url=node.url,
@@ -486,7 +537,16 @@ class ReplayTreeExplorer:
                 pass
         return ranked
 
-    def _execute_and_record(self, graph: ReplayGraph, node, interaction: Interaction, allowed_host: str, driver=None) -> Optional[int]:
+    def _execute_and_record(
+        self,
+        graph: ReplayGraph,
+        node,
+        interaction: Interaction,
+        allowed_host: str,
+        driver=None,
+        parent_ax_tree_text: Optional[str] = None,
+        parent_ax_tree_hash: Optional[str] = None,
+    ) -> Optional[int]:
         driver = driver or self._get_driver()
         if self._stop_event.is_set():
             return None
@@ -519,9 +579,11 @@ class ReplayTreeExplorer:
             logger.info("    Skipping (dedup) url=%s", next_obs.url)
             self._mark_unclickable(node.url, interaction)
             return None
+        child_ax_tree_text = getattr(next_obs, "ax_tree_text", None) or ""
+        child_ax_tree_hash = fingerprint_axtree(child_ax_tree_text) if child_ax_tree_text else None
         child_trace = node.trace + [spec.raw_description or spec.label]
-        action_template = spec.to_template()
-        edge_label = spec.to_edge_label()
+        action_template = spec.to_template(self.action_format)
+        edge_label = spec.to_edge_label(self.action_format)
         with self._state_lock:
             if len(graph.nodes) >= self.max_nodes:
                 self._stop_event.set()
@@ -542,6 +604,8 @@ class ReplayTreeExplorer:
                     "action_desc": spec.raw_description,
                     "action_template": action_template,
                     "ax_nodes_count": len(getattr(next_obs, "ax_nodes", []) or []),
+                    "ax_tree_hash": child_ax_tree_hash,
+                    "parent_ax_tree_hash": parent_ax_tree_hash,
                     "qa": [],
                 },
             )
@@ -563,14 +627,34 @@ class ReplayTreeExplorer:
                             "ax_id": spec.ax_id,
                             "selector": interaction.selector,
                             "target_url": spec.target_url,
+                            "parent_ax_tree_hash": parent_ax_tree_hash,
                         }
                     )
         except Exception:
             pass
 
         self._artifact_writer.persist_node(child_id, graph.nodes[child_id], next_obs)
+        if parent_ax_tree_text:
+            self._artifact_writer.persist_parent_ax_tree(child_id, parent_ax_tree_text)
         self._mark_explored(node.url, spec)
         return child_id
+
+    def _refresh_node_artifacts(self, graph: ReplayGraph, node, obs, ax_tree_hash: Optional[str]) -> None:
+        """
+        Keep the stored AXTree aligned with the observation used for action selection.
+        Skip refresh if the node already has outgoing edges and a recorded hash to avoid
+        overwriting snapshots relied upon by existing children.
+        """
+        if not self._artifact_writer or obs is None:
+            return
+        with self._state_lock:
+            has_children = any(e.get("from") == node.node_id for e in graph.edges)
+            if has_children and node.metadata.get("ax_tree_hash"):
+                return
+            node.metadata["ax_nodes_count"] = len(getattr(obs, "ax_nodes", []) or [])
+            if ax_tree_hash:
+                node.metadata["ax_tree_hash"] = ax_tree_hash
+        self._artifact_writer.persist_node(node.node_id, node, obs)
 
     def _annotate_child(self, graph: ReplayGraph, child_id: int, node, interaction: Interaction, next_obs, action_template: str, edge_idx: Optional[int] = None):
         try:

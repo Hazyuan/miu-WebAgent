@@ -124,6 +124,7 @@ def extract_interactions(
     def _match_ax_id(desc: str, action_type: str) -> Optional[str]:
         if not ax_nodes:
             return None
+        valid_ids = {str(n.get("id")) for n in ax_nodes if n.get("id") is not None}
         desc_norm = normalize_text(desc).lower()
         role_whitelist = {
             "click": {"link", "button", "menuitem", "tab", "checkbox", "radio"},
@@ -136,23 +137,27 @@ def extract_interactions(
             if role_whitelist and role not in role_whitelist:
                 continue
             if name and name == desc_norm:
-                return str(node.get("id"))
+                candidate = str(node.get("id"))
+                return candidate if candidate in valid_ids else None
         # 2) substring match
         for node in ax_nodes:
             name = normalize_text(node.get("name") or "").lower()
-            if name and name in desc_norm:
-                return str(node.get("id"))
-        # 3) fallback: first node with whitelisted role
-        for node in ax_nodes:
             role = (node.get("role") or "").lower()
-            if role_whitelist and role in role_whitelist:
-                return str(node.get("id"))
-        # 4) final fallback: first ax node id if available
-        first = ax_nodes[0]
-        return str(first.get("id") or first.get("nid") or 0)
+            if role_whitelist and role not in role_whitelist:
+                continue
+            if name and (name in desc_norm or desc_norm in name):
+                candidate = str(node.get("id"))
+                return candidate if candidate in valid_ids else None
+        return None
 
     for inter in interactions:
         inter.ax_id = _match_ax_id(inter.description, inter.action_type)
+
+    # Ensure ax_id strictly belongs to provided AXTree when available
+    if ax_nodes:
+        valid_ids = {str(n.get("id")) for n in ax_nodes if n.get("id") is not None}
+        before = len(interactions)
+        interactions = [i for i in interactions if (i.ax_id is None) or (i.ax_id in valid_ids)]
 
     interactions.sort(key=lambda i: i.score, reverse=True)
     return interactions[:max_candidates]

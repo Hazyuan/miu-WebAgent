@@ -32,3 +32,17 @@ class NodeArtifactWriter:
             (node_dir / "page.html").write_text(getattr(obs, "html", "") or "", encoding="utf-8")
         except Exception as exc:  # pragma: no cover - best effort logging
             logger.warning("Failed to persist node %d: %s", node_id, exc)
+
+    def persist_parent_ax_tree(self, node_id: int, parent_ax_tree_text: str) -> None:
+        """
+        Store the AXTree snapshot from the parent that led to this node, so ax_id
+        references can be validated even if parent nodes are later refreshed.
+        """
+        if not self.node_output_dir or not parent_ax_tree_text:
+            return
+        node_dir = self.node_output_dir / f"node_{node_id}"
+        try:
+            node_dir.mkdir(parents=True, exist_ok=True)
+            (node_dir / "parent_ax_tree.txt").write_text(parent_ax_tree_text, encoding="utf-8")
+        except Exception as exc:  # pragma: no cover - best effort logging
+            logger.warning("Failed to persist parent AXTree for node %d: %s", node_id, exc)

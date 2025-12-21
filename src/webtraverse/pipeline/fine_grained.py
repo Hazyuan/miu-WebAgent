@@ -155,6 +155,7 @@ class FineGrainedExplorer(ReplayTreeExplorer):
         prompt_log_path: Optional[Path] = None,
         concurrency: int = 1,
         driver_factory=None,
+        action_format: str | None = None,
     ):
         super().__init__(
             driver=driver,
@@ -170,6 +171,7 @@ class FineGrainedExplorer(ReplayTreeExplorer):
             concurrency=concurrency,
             driver_factory=driver_factory,
             phase="fine-grained",
+            action_format=action_format,
         )
         self.per_node = per_node
         self.prompt_log_path = prompt_log_path
@@ -297,6 +299,9 @@ class FineGrainedExplorer(ReplayTreeExplorer):
         if node is None or fine_depth >= self.max_depth or self._stop_event.is_set():
             return []
         page_obs = driver.restore(node.url, node.storage_state)
+        parent_ax_tree_text = getattr(page_obs, "ax_tree_text", None) or ""
+        parent_ax_tree_hash = fingerprint_axtree(parent_ax_tree_text) if parent_ax_tree_text else None
+        self._refresh_node_artifacts(graph, node, page_obs, parent_ax_tree_hash)
         with self._state_lock:
             self.visit_counts[canonicalize_url(page_obs.url)] += 1
         interactions = self._collect_interactions(node, page_obs)
@@ -312,7 +317,15 @@ class FineGrainedExplorer(ReplayTreeExplorer):
         for interaction in ranked:
             if taken >= self.per_node or self._stop_event.is_set():
                 break
-            child_id = self._execute_and_record(graph, node, interaction, allowed_host, driver=driver)
+            child_id = self._execute_and_record(
+                graph,
+                node,
+                interaction,
+                allowed_host,
+                driver=driver,
+                parent_ax_tree_text=parent_ax_tree_text,
+                parent_ax_tree_hash=parent_ax_tree_hash,
+            )
             if child_id is not None:
                 children.append((child_id, fine_depth + 1))
                 taken += 1
@@ -378,7 +391,16 @@ class FineGrainedExplorer(ReplayTreeExplorer):
         self.stage_stats["new_nodes"] += 1
         return node_id
 
-    def _execute_and_record(self, graph: ReplayGraph, node, interaction: Interaction, allowed_host: str, driver=None) -> Optional[int]:
+    def _execute_and_record(
+        self,
+        graph: ReplayGraph,
+        node,
+        interaction: Interaction,
+        allowed_host: str,
+        driver=None,
+        parent_ax_tree_text: Optional[str] = None,
+        parent_ax_tree_hash: Optional[str] = None,
+    ) -> Optional[int]:
         driver = driver or self.driver
         spec = ActionSpec.from_interaction(interaction)
         if self.require_ax_id and not interaction.ax_id:
@@ -414,17 +436,19 @@ class FineGrainedExplorer(ReplayTreeExplorer):
         url_node_id = self._assign_url_node_id(next_obs.url)
         if existing_id is not None:
             self._record_url_state(url_node_id, next_state_id, existing_id)
-            self._add_edge(graph, node.node_id, existing_id, spec.to_edge_label(), interaction, spec)
+            self._add_edge(graph, node.node_id, existing_id, spec.to_edge_label(self.action_format), interaction, spec)
             self.stage_stats["reused_edges"] += 1
             self._mark_explored(node.url, spec)
             return None
+        child_ax_tree_text = getattr(next_obs, "ax_tree_text", None) or ""
+        child_ax_tree_hash = fingerprint_axtree(child_ax_tree_text) if child_ax_tree_text else None
         child_trace = node.trace + [spec.raw_description or spec.label]
         child_id = graph.add_node(
             url=canonicalize_url(next_obs.url),
             dom_hash=next_state_id,
             depth=node.depth + 1,
             parent_id=node.node_id,
-            action_from_parent=spec.to_edge_label(),
+            action_from_parent=spec.to_edge_label(self.action_format),
             storage_state=next_obs.storage_state,
             trace=child_trace,
             metadata={
@@ -433,8 +457,10 @@ class FineGrainedExplorer(ReplayTreeExplorer):
                 "target_url": spec.target_url,
                 "ax_id": spec.ax_id,
                 "action_desc": spec.raw_description,
-                "action_template": spec.to_template(),
+                "action_template": spec.to_template(self.action_format),
                 "ax_nodes_count": len(getattr(next_obs, "ax_nodes", []) or []),
+                "ax_tree_hash": child_ax_tree_hash,
+                "parent_ax_tree_hash": parent_ax_tree_hash,
                 "state_id": next_state_id,
                 "url_node_id": url_node_id,
                 "seed": False,
@@ -452,6 +478,7 @@ class FineGrainedExplorer(ReplayTreeExplorer):
                     "ax_id": spec.ax_id,
                     "selector": interaction.selector,
                     "target_url": spec.target_url,
+                    "parent_ax_tree_hash": parent_ax_tree_hash,
                 }
             )
             edge_key = (edge.get("from", -1), edge.get("to", -1), edge.get("action") or "")
@@ -460,6 +487,8 @@ class FineGrainedExplorer(ReplayTreeExplorer):
             pass
         self._record_url_state(url_node_id, next_state_id, child_id)
         self._artifact_writer.persist_node(child_id, graph.nodes[child_id], next_obs)
+        if parent_ax_tree_text:
+            self._artifact_writer.persist_parent_ax_tree(child_id, parent_ax_tree_text)
         self._mark_explored(node.url, spec)
         self.stage_stats["new_nodes"] += 1
         self.stage_stats["new_edges"] += 1

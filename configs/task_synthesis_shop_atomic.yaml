@@ -1,0 +1,31 @@
+run:
+  base_url: "http://52.15.66.76:7770/"
+  output_root: outputs
+  run_id: "shopping_scriptenv_iter_good"
+  prompts:
+    prompts_dir: src/webtraverse/prompts/templates
+    prompt_overrides: null
+    prompt_site: null
+  
+
+
+  stages:
+    - name: task_synthesis
+      kind: task_synthesis
+      seed_graph: outputs/shopping_scriptenv_iter_good/outward_graph.json   # or any annotated graph
+      node_dir: outputs/shopping_scriptenv_iter_good/node_library
+      sampler:
+        mode: atomic           # composite | atomic
+        # traj_limit: 50            # composite: max trajectories
+        # depth_range: [3, 10]      # composite: min/max path length
+        # history_len: 3            # composite: thought window
+        edge_limit: 10          # atomic: cap edges (set int when mode=atomic)
+      agent_config:
+        model: gpt-4.1
+        domain: shopping
+        vibe_config: src/webtraverse/prompts/templates/vibe_config.json
+      prompts:
+        prompts_dir: src/webtraverse/prompts/templates
+        prompt_overrides: null
+        prompt_site: null
+      sft_template: src/webtraverse/prompts/templates/sft_training_input.txt

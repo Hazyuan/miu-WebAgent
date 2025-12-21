@@ -6,12 +6,65 @@ from textwrap import dedent
 from typing import Any, Dict, List, Optional
 
 
+class _SafeDict(dict):
+    def __missing__(self, key: str) -> str:
+        return "{" + key + "}"
+
+
+def _format_few_shot_block(
+    few_shot: List[Dict[str, Any]],
+    fmt: str,
+    default_output_fn: Optional[callable] = None,
+) -> str:
+    if not few_shot:
+        return ""
+    blocks: List[str] = []
+    for idx, ex in enumerate(few_shot, start=1):
+        if isinstance(ex, dict):
+            input_text = ex.get("input") or ex.get("trace_summary") or json.dumps(ex, ensure_ascii=False)
+            if "output" in ex and ex.get("output") is not None:
+                output_text = ex.get("output")
+            elif default_output_fn:
+                output_text = default_output_fn(ex)
+            else:
+                output_text = ""
+        else:
+            input_text = str(ex)
+            output_text = ""
+        blocks.append(fmt.format(i=idx, input=input_text, output=output_text))
+    return "\n".join(blocks)
+
+
+def _render_from_template(template: Dict[str, Any], **kwargs: Any) -> tuple[str, str]:
+    system_text = template.get("system") or ""
+    user_template = template.get("user_template") or ""
+    instruction = template.get("instruction") or ""
+    output_format = template.get("output_format") or ""
+
+    user_text = user_template.format_map(_SafeDict(**kwargs))
+    if kwargs.get("few_shot_block"):
+        if "{few_shot_block}" not in user_template:
+            user_text = f"{kwargs['few_shot_block']}\n\n{user_text}".strip()
+    if instruction:
+        user_text = f"{user_text}\n\n{instruction}".strip()
+    if output_format:
+        user_text = f"{user_text}\n\n{output_format}".strip()
+    return system_text, user_text
+
+
 @dataclass
 class BasePromptBuilder:
-    system_override: str | None = None
+    system_override: Any = None
+
+    def _override_text(self) -> str:
+        if isinstance(self.system_override, dict):
+            return str(self.system_override.get("system") or "")
+        if isinstance(self.system_override, str):
+            return self.system_override
+        return ""
 
     def system_message(self) -> str:
-        return self.system_override or ""
+        return self._override_text()
 
     @staticmethod
     def _text_block(title: str, body: str) -> Dict[str, Any]:
@@ -24,7 +77,7 @@ class QAAnnotationPromptBuilder(BasePromptBuilder):
     """
 
     def system_message(self) -> str:
-        if self.system_override:
+        if isinstance(self.system_override, str) and self.system_override:
             return self.system_override
         return dedent(
             """\
@@ -56,8 +109,9 @@ class ActionSemanticPromptBuilder(BasePromptBuilder):
     """
 
     def system_message(self) -> str:
-        if self.system_override:
-            return self.system_override
+        override = self._override_text()
+        if override:
+            return override
         return dedent(
             """\
             You annotate ONE web action (WebArena/BrowserGym, bid-based).
@@ -91,8 +145,9 @@ class TaskSynthesisPromptBuilder(BasePromptBuilder):
     """
 
     def system_message(self) -> str:
-        if self.system_override:
-            return self.system_override
+        override = self._override_text()
+        if override:
+            return override
         return dedent(
             """\
             You are a GUI web agent expert. Given a traversal path (start/end URLs + per-step semantics),
@@ -154,8 +209,9 @@ class PageTasksPromptBuilder(BasePromptBuilder):
     """
 
     def system_message(self) -> str:
-        if self.system_override:
-            return self.system_override
+        override = self._override_text()
+        if override:
+            return override
         return dedent(
             """\
             You analyze a single web page and output:
@@ -184,8 +240,9 @@ class CategorySelectionPromptBuilder(BasePromptBuilder):
     """
 
     def system_message(self) -> str:
-        if self.system_override:
-            return self.system_override
+        override = self._override_text()
+        if override:
+            return override
         return dedent(
             """\
             You plan actions for a web exploration agent with a small action space:
@@ -231,8 +288,9 @@ class ActionSelectionPromptBuilder(BasePromptBuilder):
     """
 
     def system_message(self) -> str:
-        if self.system_override:
-            return self.system_override
+        override = self._override_text()
+        if override:
+            return override
         return dedent(
             """\
             You are an expert web exploration planner. Use ONLY the provided candidate actions:
@@ -288,3 +346,338 @@ class ActionSelectionPromptBuilder(BasePromptBuilder):
         lines.append('Respond JSON only: {"indexes":[...], "rationale":"..."}')
         user = {"role": "user", "content": [{"type": "text", "text": "\n".join(lines)}]}
         return [sys, user]
+
+
+class PlanSynthesisPromptBuilder(BasePromptBuilder):
+    """
+    Build messages to infer task/persona/global plan from a trajectory summary + vibe.
+    """
+
+    def system_message(self, vibe_system: str = "") -> str:
+        base_sys = dedent(
+            """\
+            You are an expert User Behavior Analyst and Strategic Planner for web agents.
+            Your goal is to reverse-engineer a user's high-level intent based on their navigation trajectory.
+
+            Output strict JSON: {"task": "...", "persona": "...", "global_plan": ["..."], "is_success": bool}.
+            """
+        )
+        if isinstance(self.system_override, str) and self.system_override:
+            return self.system_override
+        return f"{vibe_system}\n\n{base_sys}".strip() if vibe_system else base_sys
+
+    def build_messages(
+        self, 
+        trace_summary: str, 
+        final_hint: str, 
+        vibe: Optional[Dict[str, Any]] = None, 
+        domain: str = ""
+    ) -> List[Dict[str, Any]]:
+        vibe = vibe or {}
+        if isinstance(self.system_override, dict):
+            tmpl = self.system_override
+            fmt = tmpl.get("few_shot_format") or "Example {i} Input:\n{input}\nExample {i} Output:\n{output}"
+
+            def _default_output(ex: Dict[str, Any]) -> str:
+                payload = {
+                    "task": ex.get("task") or ex.get("role") or "",
+                    "persona": ex.get("persona") or "",
+                    "global_plan": ex.get("global_plan") or [],
+                }
+                return json.dumps(payload, ensure_ascii=False)
+
+            few_shot_block = _format_few_shot_block(vibe.get("few_shot_examples") or [], fmt, default_output_fn=_default_output)
+            system_text, user_text = _render_from_template(
+                tmpl,
+                domain=domain or "",
+                trace_summary=trace_summary or "",
+                final_hint=final_hint or "",
+                system_vibe=vibe.get("system_vibe") or "",
+                few_shot_block=few_shot_block,
+            )
+            sys = {"role": "system", "content": [{"type": "text", "text": system_text}]}
+            user = {"role": "user", "content": [{"type": "text", "text": user_text}]}
+            return [sys, user]
+        
+        # 1. System Message Construction
+        sys_text = self.system_message(vibe.get("system_vibe", ""))
+        sys = {"role": "system", "content": [{"type": "text", "text": sys_text}]}
+        
+        # 2. User Content Construction
+        user_blocks = []
+        
+        # Domain Context
+        if domain:
+            user_blocks.append(self._text_block("Domain", domain))
+            
+        # Few-shot Examples (Crucial for Vibe)
+        few_shots = vibe.get("few_shot_examples") or []
+        if few_shots:
+            examples_str = ""
+            for i, ex in enumerate(few_shots):
+                examples_str += f"Example {i+1}:\n"
+                examples_str += f"Trace: {ex.get('trace_summary', '')}\n"
+                examples_str += f"Output: {json.dumps({'task': ex.get('role', ''), 'plan': ex.get('behavior_pattern', '')}, ensure_ascii=False)}\n\n"
+            user_blocks.append(self._text_block("Reference Examples", examples_str))
+
+        # Main Input
+        user_blocks.append(self._text_block("User Trajectory (Action History)", trace_summary or "(empty)"))
+        user_blocks.append(self._text_block("Final State Hint", final_hint or "(empty)"))
+        
+        # Strict Output Instruction
+        user_blocks.append({
+            "type": "text", 
+            "text": dedent("""\
+                Analyze the trajectory. 
+                1. Infer the specific Task. 
+                2. Assign a Persona. 
+                3. Create a 3-6 step Global Plan. 
+                4. Determine Success.
+                
+                Respond with JSON only.
+            """)
+        })
+
+        user = {"role": "user", "content": user_blocks}
+        return [sys, user]
+
+
+class ThoughtSynthesisPromptBuilder(BasePromptBuilder):
+    """
+    Build messages to reason about one step given plan context and observation.
+    """
+
+    def system_message(self) -> str:
+        override = self._override_text()
+        if override:
+            return override
+        return dedent(
+            """\
+            You are the cognitive engine of an advanced Web Agent.
+            You are executing a High-Level Task under a specific Persona.
+            Your goal: Percieve the state, align with the Global Plan, and justify the next action.
+
+            Output strict JSON: {"current_plan_step": "...", "observation_summary": "...", "thought": "...", "low_level_instruction": "...", "action": {...}}.
+            """
+        )
+
+    def build_messages(
+        self,
+        plan_context: Dict[str, Any],
+        obs: str,
+        action: Dict[str, Any],
+        history: List[Dict[str, Any]],
+        url: str = ""
+    ) -> List[Dict[str, Any]]:
+        if isinstance(self.system_override, dict):
+            tmpl = self.system_override
+            global_plan_lines = "\n".join(f"- {step}" for step in plan_context.get("global_plan", []) or [])
+            history_block = "\n".join(
+                f"- {h.get('action_str') or h.get('action') or ''}" for h in (history or [])[-3:]
+            )
+            system_text, user_text = _render_from_template(
+                tmpl,
+                persona=plan_context.get("persona") or "",
+                task=plan_context.get("task") or "",
+                global_plan=global_plan_lines,
+                history_block=history_block,
+                obs_axtree_excerpt=(obs or "")[:6000],
+                url=url or "",
+                target_action_json=json.dumps(action or {}, ensure_ascii=False),
+            )
+            sys = {"role": "system", "content": [{"type": "text", "text": system_text}]}
+            user = {"role": "user", "content": [{"type": "text", "text": user_text}]}
+            return [sys, user]
+
+        # 1. System Message
+        sys = {"role": "system", "content": [{"type": "text", "text": self.system_message()}]}
+        
+        # 2. User Content
+        user_blocks = []
+
+        # Context: Persona & Plan
+        context_str = f"Persona: {plan_context.get('persona', 'Agent')}\n"
+        context_str += f"Task: {plan_context.get('task', 'Unknown')}\n"
+        context_str += "Global Plan:\n"
+        for i, step in enumerate(plan_context.get("global_plan", [])):
+            context_str += f"{i+1}. {step}\n"
+        user_blocks.append(self._text_block("Agent Context", context_str))
+
+        # State: History & Observation
+        if history:
+            hist_str = "\n".join([f"- {h.get('action_str', 'action')}" for h in history[-3:]])
+            user_blocks.append(self._text_block("Recent History", hist_str))
+        
+        obs_content = f"URL: {url}\n\n{obs[:6000]}" # Truncate to avoid context overflow
+        user_blocks.append(self._text_block("Current Observation (Accessibility Tree)", obs_content))
+
+        # Target: The Ground Truth
+        action_str = json.dumps(action, ensure_ascii=False)
+        user_blocks.append(self._text_block("Target Action (Ground Truth)", action_str))
+
+        # Instruction
+        user_blocks.append({
+            "type": "text",
+            "text": dedent("""\
+                You MUST justify why this Target Action is the correct next move.
+                1. Identify the 'current_plan_step' from the Global Plan.
+                2. Summarize the 'observation' relevant to this step.
+                3. Provide 'thought' (reasoning): Connect the Plan -> Observation -> Action.
+                4. Generate a 'low_level_instruction' for the action.
+
+                Respond with JSON only.
+            """)
+        })
+
+        user = {"role": "user", "content": user_blocks}
+        return [sys, user]
+
+
+class AtomicSynthesisPromptBuilder(BasePromptBuilder):
+    """
+    Build messages for atomic single-step synthesis (task + thought + action).
+    """
+
+    def system_message(self) -> str:
+        if isinstance(self.system_override, str) and self.system_override:
+            return self.system_override
+        return dedent(
+            """\
+            You are an autonomous intelligent agent navigating a web browser.
+            You must infer a SINGLE-step task and provide thought/action for the next move.
+
+            Output JSON only with fields:
+            {"task": "...", "persona": "...", "global_plan": ["..."], "is_success": null,
+             "current_plan_step": "...", "observation_summary": "...", "thought": "...",
+             "low_level_instruction": "...", "action": {...}}.
+            """
+        )
+
+    def build_messages(
+        self,
+        obs: str,
+        action: Dict[str, Any],
+        history: List[Dict[str, Any]],
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> List[Dict[str, Any]]:
+        metadata = metadata or {}
+        if isinstance(self.system_override, dict):
+            tmpl = self.system_override
+            history_block = "\n".join(
+                f"- {h.get('action_str') or h.get('action') or ''}" for h in (history or [])[-2:]
+            )
+            system_text, user_text = _render_from_template(
+                tmpl,
+                objective=metadata.get("objective") or "",
+                observation=(obs or "")[:6000],
+                url=metadata.get("url") or "",
+                previous_action=metadata.get("previous_action") or "",
+                ground_truth_action_json=json.dumps(action or {}, ensure_ascii=False),
+                history_block=history_block,
+            )
+            sys = {"role": "system", "content": [{"type": "text", "text": system_text}]}
+            user = {"role": "user", "content": [{"type": "text", "text": user_text}]}
+            return [sys, user]
+
+        sys = {"role": "system", "content": [{"type": "text", "text": self.system_message()}]}
+        user_blocks = [
+            self._text_block("# Objective (optional)", metadata.get("objective") or "(none)"),
+            self._text_block("# Observation (excerpt)", (obs or "")[:4000]),
+            self._text_block("# Ground truth action", json.dumps(action or {}, ensure_ascii=False)),
+        ]
+        if history:
+            user_blocks.append(self._text_block("# Recent history", json.dumps(history[-2:], ensure_ascii=False)))
+        user_blocks.append(
+            {
+                "type": "text",
+                "text": (
+                    "Summarize observation, justify the action, and output JSON only "
+                    "with task/persona/global_plan + thought/action fields."
+                ),
+            }
+        )
+        user = {"role": "user", "content": user_blocks}
+        return [sys, user]
+
+# class PlanSynthesisPromptBuilder(BasePromptBuilder):
+#     """
+#     Build messages to infer task/persona/global plan from a trajectory summary + vibe.
+#     """
+
+#     def system_message(self) -> str:
+#         if self.system_override:
+#             return self.system_override
+#         return dedent(
+#             """\
+#             You are a planning expert for web agents. Infer the user's goal/persona and 3-6 step global plan from a trajectory.
+#             - Use provided vibe as style/background.
+#             - Keep plan steps actionable and specific to the site.
+#             - Output JSON only: {"task": "...", "global_plan": ["step1",...], "persona": "...", "is_success": <bool|null>}.
+#             """
+#         )
+
+#     def build_messages(self, trace_summary: str, final_hint: str, vibe: Optional[Dict[str, Any]] = None, domain: str = "") -> List[Dict[str, Any]]:
+#         vibe = vibe or {}
+#         sys_text = self.system_message()
+#         if vibe.get("system_vibe"):
+#             sys_text = f"{vibe.get('system_vibe')}\n{sys_text}"
+#         sys = {"role": "system", "content": [{"type": "text", "text": sys_text}]}
+#         user_blocks = [
+#             self._text_block("# Domain", domain or "(unknown)"),
+#             self._text_block("# Trace summary", trace_summary or "(empty)"),
+#             self._text_block("# Final state hint", final_hint or "(empty)"),
+#         ]
+#         few_shot = vibe.get("few_shot_examples") or []
+#         if few_shot:
+#             user_blocks.append(self._text_block("# Few-shot examples", json.dumps(few_shot, ensure_ascii=False)))
+#         user_blocks.append({"type": "text", "text": 'Respond JSON only: {"task":"...","global_plan":["..."],"persona":"...","is_success":true/false/null}'})
+#         user = {"role": "user", "content": user_blocks}
+#         return [sys, user]
+
+
+# class ThoughtSynthesisPromptBuilder(BasePromptBuilder):
+#     """
+#     Build messages to reason about one step given plan context and observation.
+#     """
+
+#     def system_message(self) -> str:
+#         if self.system_override:
+#             return self.system_override
+#         return dedent(
+#             """\
+#             You are the inner monologue of a web agent. Given persona/task/global_plan and one action, explain which plan step it advances.
+#             Output JSON only: {"current_plan_step":"...","observation_summary":"...","thought":"...","low_level_instruction":"...","action":{...}}.
+#             """
+#         )
+
+#     def build_messages(
+#         self,
+#         plan_context: Dict[str, Any],
+#         obs: str,
+#         action: Dict[str, Any],
+#         history: List[Dict[str, Any]],
+#     ) -> List[Dict[str, Any]]:
+#         sys = {"role": "system", "content": [{"type": "text", "text": self.system_message()}]}
+#         user_blocks = [
+#             self._text_block("# Persona", plan_context.get("persona") or "(none)"),
+#             self._text_block("# Task", plan_context.get("task") or "(none)"),
+#             self._text_block("# Global plan", json.dumps(plan_context.get("global_plan") or [], ensure_ascii=False)),
+#         ]
+#         if history:
+#             user_blocks.append(self._text_block("# Recent history", json.dumps(history[-3:], ensure_ascii=False)))
+#         user_blocks.extend(
+#             [
+#                 self._text_block("# Observation (excerpt)", (obs or "")[:4000]),
+#                 self._text_block("# Ground truth action", json.dumps(action or {}, ensure_ascii=False)),
+#                 {
+#                     "type": "text",
+#                     "text": (
+#                         'Choose the active plan step, summarize the observation, explain why this action is correct, '
+#                         'and emit a low_level_instruction. Respond JSON only: '
+#                         '{"current_plan_step":"...","observation_summary":"...","thought":"...","low_level_instruction":"...","action":{...}}'
+#                     ),
+#                 },
+#             ]
+#         )
+#         user = {"role": "user", "content": user_blocks}
+#         return [sys, user]

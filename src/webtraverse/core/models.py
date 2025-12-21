@@ -37,18 +37,39 @@ class ActionSpec:
             raw_description=getattr(interaction, "description", None),
         )
 
-    def to_template(self) -> str:
+    def to_template(self, template_format: str | None = None) -> str:
+        """
+        Render a human-readable (and reproducible) action template.
+
+        template_format:
+            - "browsergym": click('123'), fill('123','text')   (default legacy)
+            - "axtree":     click [123], type [123] [text] [0] (ScriptEnv-style)
+            - other/None:   fall back to browsergym format
+        """
+        fmt = (template_format or "browsergym").lower()
         label = (self.label or "target").replace("'", "\"")[:120]
+        text_value = (self.text_hint or "").replace("'", "\"")
+
+        if fmt in {"axtree", "ax"}:
+            if self.action_type == "click":
+                return f"click [{label}]"
+            if self.action_type == "type":
+                return f"type [{label}] [{text_value}] [0]"
+            if self.action_type == "navigate":
+                return f"goto [{self.target_url or label}]"
+            return f"{self.action_type} [{label}]"
+
+        # default/browsergym style
         if self.action_type == "click":
             return f"click('{label}')"
         if self.action_type == "type":
-            return f"fill('{label}','{self.text_hint or ''}')"
+            return f"fill('{label}','{text_value}')"
         if self.action_type == "navigate":
             return f"goto('{self.target_url or label}')"
         return f"{self.action_type}:{label}"
 
-    def to_edge_label(self) -> str:
-        return self.to_template()
+    def to_edge_label(self, template_format: str | None = None) -> str:
+        return self.to_template(template_format)
 
 
 @dataclass

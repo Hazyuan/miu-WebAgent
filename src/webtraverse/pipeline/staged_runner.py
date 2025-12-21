@@ -14,6 +14,7 @@ from ..core import ReplayGraph, Deduper
 from .explorer import ReplayTreeExplorer
 from ..prompts import PromptManager
 from .fine_grained import SeedNode, load_seed_graph, select_frontier_diverse, select_all_diverse, FineGrainedExplorer
+from .task_synthesis import TaskSynthesisRunner
 from ..scripts.visualize_graph import HTML_TEMPLATE, build_payload, load_graph
 
 logger = logging.getLogger(__name__)
@@ -25,6 +26,25 @@ def _default_run_id(base_url: str) -> str:
     slug = host.replace(":", "_").replace("/", "_") or "site"
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     return f"{slug}_{stamp}"
+
+
+def _resolve_action_format(stage_cfg: Dict[str, Any], driver_mode: str, run_cfg: Optional[Dict[str, Any]] = None) -> str:
+    """
+    Decide action template format for a stage.
+    - Explicit stage.action_format wins.
+    - Then global run.action_format (if provided).
+    - Fallback: browsergym for browsergym driver, axtree otherwise.
+    """
+    fmt = (stage_cfg.get("action_format") or (run_cfg or {}).get("action_format") or "").lower()
+    if fmt in {"browsergym", "webarena"}:
+        return "browsergym"
+    if fmt in {"axtree", "ax"}:
+        return "axtree"
+    if driver_mode == "browsergym":
+        return "browsergym"
+    if driver_mode in {"scriptenv", "playwright"}:
+        return "axtree"
+    return "browsergym"
 
 
 def _load_yaml(path: Path) -> Dict[str, Any]:
@@ -256,12 +276,18 @@ def run_staged(config: Dict[str, Any]) -> None:
     base_url = run_cfg.get("base_url") or ""
     output_root = run_cfg.get("output_root") or "outputs"
     run_id = run_cfg.get("run_id") or _default_run_id(base_url)
+    run_root = Path(output_root) / run_id
     driver_cfg = run_cfg.get("driver") or {}
     annotate_cfg = run_cfg.get("annotate") or {}
     prompts_cfg = run_cfg.get("prompts") or {}
     pm_shared = _build_prompt_manager(prompts_cfg)
+    task_stages = [s for s in stages if (s.get("kind") or "").lower() == "task_synthesis"]
+    explore_stages = [s for s in stages if (s.get("kind") or "").lower() != "task_synthesis"]
 
-    for stage in stages:
+    last_graph_path: Optional[Path] = None
+    last_node_dir: Optional[Path] = None
+
+    for stage in explore_stages:
         stage_name = stage.get("name") or "stage"
         stage_dir = Path(output_root) / run_id / stage_name
         node_dir = stage_dir / "node_library"
@@ -271,6 +297,7 @@ def run_staged(config: Dict[str, Any]) -> None:
         stage_policy = stage.get("policy", {}) or {}
         stage_base_url = stage.get("base_url") or base_url
         seed_graph_path = Path(stage["seed_graph"]) if stage.get("seed_graph") else None
+        stage_action_format = _resolve_action_format(stage, stage_driver_cfg.get("mode", driver_cfg.get("mode", "")), run_cfg)
         if seed_graph_path and not stage_base_url:
             try:
                 seed_graph = load_seed_graph(seed_graph_path)
@@ -335,12 +362,15 @@ def run_staged(config: Dict[str, Any]) -> None:
                 prompt_log_path=stage_dir / "prompts.jsonl",
                 concurrency=int(stage_explore.get("concurrency", 1)),
                 driver_factory=lambda: driver_conf.build(base_url=stage_base_url, auth_dir=Path("auth")),
+                action_format=stage_action_format,
             )
             base_graph = ReplayGraph.from_dict(load_seed_graph(seed_graph_path))
             for node in base_graph.nodes.values():
                 node.metadata.setdefault("origin", "base")
             graph = explorer.explore_from_seeds(stage_base_url, seeds, str(seed_graph_path), base_graph=base_graph)
             graph.save(output_path)
+            last_graph_path = output_path
+            last_node_dir = node_dir
             _persist_stage_outputs(
                 stage_dir=stage_dir,
                 stage_name=stage_name,
@@ -365,9 +395,12 @@ def run_staged(config: Dict[str, Any]) -> None:
                 require_ax_id=True,
                 concurrency=explore_cfg.concurrency,
                 driver_factory=lambda: driver_conf.build(base_url=stage_base_url, auth_dir=Path("auth")),
+                action_format=stage_action_format,
             )
             graph = explorer.explore(base_url)
             graph.save(output_path)
+            last_graph_path = output_path
+            last_node_dir = node_dir
             _persist_stage_outputs(
                 stage_dir=stage_dir,
                 stage_name=stage_name,
@@ -379,6 +412,26 @@ def run_staged(config: Dict[str, Any]) -> None:
             if hasattr(explorer, "close"):
                 explorer.close()
 
+    for stage in task_stages:
+        stage_graph = (
+            stage.get("seed_graph")
+            or (str(last_graph_path) if last_graph_path else None)
+            or run_cfg.get("seed_graph")
+            or str(run_root / "outward_graph.json")
+        )
+        graph_path = Path(stage_graph)
+        node_dir = Path(stage.get("node_dir") or (last_node_dir if last_node_dir is not None else graph_path.parent / "node_library"))
+        if not graph_path.exists():
+            logger.warning("Task synthesis stage %s skipped: graph %s not found.", stage.get("name") or "", graph_path)
+            continue
+        TaskSynthesisRunner(
+            stage_cfg=stage,
+            run_root=run_root,
+            pm_shared=pm_shared,
+            graph_path=graph_path,
+            node_dir=node_dir,
+        ).run()
+
 
 def run_iterative(config: Dict[str, Any]) -> None:
     """
@@ -387,25 +440,51 @@ def run_iterative(config: Dict[str, Any]) -> None:
     """
     run_cfg = config.get("run") or {}
     stages = run_cfg.get("stages") or []
-    if len(stages) < 2:
-        raise ValueError("Iterative run requires at least two stages (base + fine-grained).")
+    task_stages = [s for s in stages if (s.get("kind") or "").lower() == "task_synthesis"]
+    explore_stages = [s for s in stages if (s.get("kind") or "").lower() != "task_synthesis"]
     base_stage = None
     fine_stage = None
-    for stage in stages:
-        if not stage.get("seed_graph") and base_stage is None:
-            base_stage = stage
-        elif fine_stage is None:
-            fine_stage = stage
-    if base_stage is None or fine_stage is None:
-        raise ValueError("Iterative run expects one base stage (no seed_graph) and one fine-grained stage (second stage).")
+    if len(explore_stages) >= 1:
+        for stage in explore_stages:
+            if not stage.get("seed_graph") and base_stage is None:
+                base_stage = stage
+            elif fine_stage is None:
+                fine_stage = stage
+        if base_stage is None or fine_stage is None:
+            raise ValueError("Iterative run expects one base stage (no seed_graph) and one fine-grained stage (second stage).")
+    else:
+        if not task_stages:
+            raise ValueError("Iterative run requires at least one stage.")
 
     base_url = run_cfg.get("base_url") or ""
-    base_stage_url = base_stage.get("base_url") or base_url
-    fine_stage_url = fine_stage.get("base_url") or base_url
     output_root = run_cfg.get("output_root") or "outputs"
     run_id = run_cfg.get("run_id") or _default_run_id(base_url)
     run_root = Path(output_root) / run_id
     node_dir = run_root / "node_library"
+
+    if not explore_stages and task_stages:
+        graph_path = Path(run_cfg.get("seed_graph") or run_root / "outward_graph.json")
+        if not graph_path.exists():
+            logger.warning("No exploration stages and graph %s missing; task_synthesis skipped.", graph_path)
+            return
+        for stage in task_stages:
+            stage_graph = Path(stage.get("seed_graph") or graph_path)
+            stage_node_dir = Path(stage.get("node_dir") or node_dir)
+            if not stage_graph.exists():
+                logger.warning("Task synthesis stage %s skipped: graph %s not found.", stage.get("name") or "", stage_graph)
+                continue
+            TaskSynthesisRunner(
+                stage_cfg=stage,
+                run_root=run_root,
+                pm_shared=_build_prompt_manager(run_cfg.get("prompts") or {}),
+                graph_path=stage_graph,
+                node_dir=stage_node_dir,
+            ).run()
+        return
+
+    stages = explore_stages
+    base_stage_url = base_stage.get("base_url") or base_url
+    fine_stage_url = fine_stage.get("base_url") or base_url
     iterations = int(run_cfg.get("iterations", 1))
     max_total_nodes = int(run_cfg.get("max_total_nodes", 0))
     driver_cfg = run_cfg.get("driver") or {}
@@ -416,6 +495,7 @@ def run_iterative(config: Dict[str, Any]) -> None:
     base_explore_cfg = base_stage.get("explore", {}) or {}
     base_policy_cfg = base_stage.get("policy", {}) or {}
     base_driver_cfg = {**driver_cfg, **(base_stage.get("driver") or {})}
+    base_action_format = _resolve_action_format(base_stage, base_driver_cfg.get("mode", ""), run_cfg)
     base_explore = ExploreConfig(
         base_url=base_stage_url,
         max_depth=int(base_explore_cfg.get("max_depth", 2)),
@@ -450,6 +530,7 @@ def run_iterative(config: Dict[str, Any]) -> None:
     fine_explore_cfg = fine_stage.get("explore", {}) or {}
     fine_policy_cfg = fine_stage.get("policy", {}) or {}
     fine_driver_cfg = {**driver_cfg, **(fine_stage.get("driver") or {})}
+    fine_action_format = _resolve_action_format(fine_stage, fine_driver_cfg.get("mode", ""), run_cfg)
     fine_policy = PolicyConfig(
         name=fine_policy_cfg.get("name", "llm_action"),
         model=fine_policy_cfg.get("model", "gpt-4o-mini"),
@@ -505,6 +586,7 @@ def run_iterative(config: Dict[str, Any]) -> None:
             concurrency=base_explore.concurrency,
             driver_factory=lambda: base_driver_conf.build(base_url=base_stage_url, auth_dir=Path("auth")),
             phase="base",
+            action_format=base_action_format,
         )
         if graph is None:
             graph = base_explorer.explore(base_stage_url)
@@ -552,6 +634,7 @@ def run_iterative(config: Dict[str, Any]) -> None:
             prompt_log_path=fine_stage_dir / "prompts.jsonl",
             concurrency=int(fine_explore_cfg.get("concurrency", 1)),
             driver_factory=lambda: fine_driver_conf.build(base_url=fine_stage_url, auth_dir=Path("auth")),
+            action_format=fine_action_format,
         )
         fine_seed_limit = int(fine_stage.get("seed_limit", fine_explore_cfg.get("seed_limit", 32)))
         fine_selector = fine_stage.get("seed_selector", "frontier_diverse")
@@ -583,6 +666,19 @@ def run_iterative(config: Dict[str, Any]) -> None:
         final_path = run_root / "outward_graph.json"
         graph.save(final_path)
         _write_graph_html(final_path, run_root / "graph.html")
+        for stage in task_stages:
+            graph_path = Path(stage.get("seed_graph") or final_path)
+            stage_node_dir = Path(stage.get("node_dir") or node_dir)
+            if not graph_path.exists():
+                logger.warning("Task synthesis stage %s skipped: graph %s not found.", stage.get("name") or "", graph_path)
+                continue
+            TaskSynthesisRunner(
+                stage_cfg=stage,
+                run_root=run_root,
+                pm_shared=pm_shared,
+                graph_path=graph_path,
+                node_dir=stage_node_dir,
+            ).run()
 
 
 def run_base_stage(config: Dict[str, Any]) -> None:

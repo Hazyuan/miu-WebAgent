@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>JSONL Conversation Visualizer</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+        
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.2);
+            overflow: hidden;
+        }
+        
+        .header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 30px;
+            text-align: center;
+        }
+        
+        .header h1 {
+            font-size: 28px;
+            margin-bottom: 10px;
+        }
+        
+        .header p {
+            opacity: 0.9;
+            font-size: 14px;
+        }
+        
+        .upload-section {
+            padding: 40px;
+            text-align: center;
+            background: #f8f9fa;
+            border-bottom: 1px solid #e0e0e0;
+        }
+        
+        .upload-area {
+            border: 3px dashed #667eea;
+            border-radius: 12px;
+            padding: 40px;
+            background: white;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+        
+        .upload-area:hover {
+            border-color: #764ba2;
+            background: #f8f9ff;
+        }
+        
+        .upload-area.dragover {
+            border-color: #764ba2;
+            background: #f0f0ff;
+            transform: scale(1.02);
+        }
+        
+        .upload-icon {
+            font-size: 48px;
+            margin-bottom: 15px;
+        }
+        
+        .upload-text {
+            font-size: 18px;
+            color: #333;
+            margin-bottom: 10px;
+        }
+        
+        .upload-hint {
+            font-size: 14px;
+            color: #666;
+        }
+        
+        #fileInput {
+            display: none;
+        }
+        
+        .btn {
+            display: inline-block;
+            padding: 12px 30px;
+            margin-top: 15px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 25px;
+            font-size: 14px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        
+        .btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+        }
+        
+        .btn:active {
+            transform: translateY(0);
+        }
+        
+        .conversation {
+            padding: 30px;
+            display: none;
+        }
+        
+        .conversation.active {
+            display: block;
+        }
+        
+        .message {
+            margin-bottom: 30px;
+            animation: fadeIn 0.5s ease-in;
+        }
+        
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        
+        .message-header {
+            display: flex;
+            align-items: center;
+            margin-bottom: 15px;
+        }
+        
+        .role-badge {
+            padding: 6px 16px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: bold;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        
+        .role-user {
+            background: #e3f2fd;
+            color: #1976d2;
+        }
+        
+        .role-assistant {
+            background: #f3e5f5;
+            color: #7b1fa2;
+        }
+        
+        .message-content {
+            background: #f8f9fa;
+            border-left: 4px solid #667eea;
+            padding: 20px;
+            border-radius: 8px;
+            line-height: 1.6;
+        }
+        
+        .content-section {
+            margin-bottom: 20px;
+        }
+        
+        .content-section:last-child {
+            margin-bottom: 0;
+        }
+        
+        .section-title {
+            font-weight: bold;
+            color: #667eea;
+            margin-bottom: 8px;
+            font-size: 14px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        
+        .section-content {
+            background: white;
+            padding: 15px;
+            border-radius: 6px;
+            border: 1px solid #e0e0e0;
+        }
+        
+        .code-block {
+            background: #2d2d2d;
+            color: #f8f8f2;
+            padding: 15px;
+            border-radius: 6px;
+            font-family: 'Courier New', monospace;
+            font-size: 14px;
+            overflow-x: auto;
+        }
+        
+        .long-text {
+            max-height: 400px;
+            overflow-y: auto;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+        }
+        
+        .long-text::-webkit-scrollbar {
+            width: 8px;
+        }
+        
+        .long-text::-webkit-scrollbar-track {
+            background: #f1f1f1;
+            border-radius: 4px;
+        }
+        
+        .long-text::-webkit-scrollbar-thumb {
+            background: #888;
+            border-radius: 4px;
+        }
+        
+        .long-text::-webkit-scrollbar-thumb:hover {
+            background: #555;
+        }
+        
+        .stats {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            margin-bottom: 30px;
+            padding: 20px;
+            background: #f8f9fa;
+            border-radius: 8px;
+        }
+        
+        .stat-item {
+            text-align: center;
+            padding: 15px;
+            background: white;
+            border-radius: 6px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        
+        .stat-value {
+            font-size: 24px;
+            font-weight: bold;
+            color: #667eea;
+        }
+        
+        .stat-label {
+            font-size: 12px;
+            color: #666;
+            margin-top: 5px;
+            text-transform: uppercase;
+        }
+        
+        .error-message {
+            padding: 30px;
+            text-align: center;
+            color: #d32f2f;
+            background: #ffebee;
+            margin: 20px;
+            border-radius: 8px;
+            border: 2px solid #ef5350;
+        }
+        
+        .error-message h2 {
+            margin-bottom: 10px;
+        }
+        
+        .error-details {
+            margin-top: 20px;
+            text-align: left;
+            background: white;
+            padding: 15px;
+            border-radius: 6px;
+            overflow-x: auto;
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+        }
+        
+        .file-info {
+            background: #e8f5e9;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            border-left: 4px solid #4caf50;
+        }
+        
+        .file-info-title {
+            font-weight: bold;
+            color: #2e7d32;
+            margin-bottom: 5px;
+        }
+        
+        .file-info-detail {
+            font-size: 14px;
+            color: #558b2f;
+        }
+        
+        .controls {
+            padding: 20px;
+            background: #f8f9fa;
+            border-bottom: 1px solid #e0e0e0;
+            display: none;
+            justify-content: space-between;
+            align-items: center;
+        }
+        
+        .controls.active {
+            display: flex;
+        }
+        
+        .btn-secondary {
+            background: #6c757d;
+            padding: 10px 20px;
+            color: white;
+            border: none;
+            border-radius: 20px;
+            font-size: 14px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+        
+        .btn-secondary:hover {
+            background: #5a6268;
+            transform: translateY(-2px);
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🤖 JSONL Conversation Visualizer</h1>
+            <p>Interactive view of web navigation agent conversations</p>
+        </div>
+        
+        <div class="upload-section" id="uploadSection">
+            <div class="upload-area" id="uploadArea">
+                <div class="upload-icon">📁</div>
+                <div class="upload-text">Drag & Drop your JSONL file here</div>
+                <div class="upload-hint">or click to browse</div>
+                <button class="btn" onclick="document.getElementById('fileInput').click()">
+                    Select File
+                </button>
+                <input type="file" id="fileInput" accept=".jsonl,.json">
+            </div>
+        </div>
+        
+        <div class="controls" id="controls">
+            <div class="file-info" id="fileInfo"></div>
+            <button class="btn-secondary" onclick="resetViewer()">Upload New File</button>
+        </div>
+        
+        <div id="content"></div>
+    </div>
+
+    <script>
+        let allData = [];
+        
+        const uploadArea = document.getElementById('uploadArea');
+        const fileInput = document.getElementById('fileInput');
+        const uploadSection = document.getElementById('uploadSection');
+        const controls = document.getElementById('controls');
+        const contentDiv = document.getElementById('content');
+        const fileInfoDiv = document.getElementById('fileInfo');
+        
+        // Drag and drop handlers
+        uploadArea.addEventListener('click', () => {
+            fileInput.click();
+        });
+        
+        uploadArea.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            uploadArea.classList.add('dragover');
+        });
+        
+        uploadArea.addEventListener('dragleave', () => {
+            uploadArea.classList.remove('dragover');
+        });
+        
+        uploadArea.addEventListener('drop', (e) => {
+            e.preventDefault();
+            uploadArea.classList.remove('dragover');
+            
+            const files = e.dataTransfer.files;
+            if (files.length > 0) {
+                handleFile(files[0]);
+            }
+        });
+        
+        fileInput.addEventListener('change', (e) => {
+            const files = e.target.files;
+            if (files.length > 0) {
+                handleFile(files[0]);
+            }
+        });
+        
+        function handleFile(file) {
+            if (!file.name.endsWith('.jsonl') && !file.name.endsWith('.json')) {
+                showError('Invalid file type', 'Please upload a .jsonl or .json file');
+                return;
+            }
+            
+            const reader = new FileReader();
+            
+            reader.onload = (e) => {
+                try {
+                    const content = e.target.result;
+                    parseJSONL(content, file.name);
+                } catch (error) {
+                    showError('Error reading file', error.message);
+                }
+            };
+            
+            reader.onerror = () => {
+                showError('File reading failed', 'Could not read the file');
+            };
+            
+            reader.readAsText(file);
+        }
+        
+        function parseJSONL(content, filename) {
+            try {
+                allData = [];
+                const lines = content.trim().split('\n');
+                
+                lines.forEach((line, index) => {
+                    if (line.trim()) {
+                        try {
+                            const data = JSON.parse(line);
+                            allData.push(data);
+                        } catch (e) {
+                            console.error(`Error parsing line ${index + 1}:`, e);
+                        }
+                    }
+                });
+                
+                if (allData.length === 0) {
+                    showError('No valid data', 'The file contains no valid JSONL data');
+                    return;
+                }
+                
+                displayFileInfo(filename, allData.length);
+                visualizeData();
+                
+            } catch (error) {
+                showError('Parsing error', error.message);
+            }
+        }
+        
+        function displayFileInfo(filename, recordCount) {
+            fileInfoDiv.innerHTML = `
+                <div class="file-info-title">📄 ${escapeHtml(filename)}</div>
+                <div class="file-info-detail">${recordCount} record(s) loaded</div>
+            `;
+        }
+        
+        function parseAssistantContent(text) {
+            const sections = {};
+            const tagPattern = /<(\w+)>([\s\S]*?)<\/\1>/g;
+            let match;
+            
+            while ((match = tagPattern.exec(text)) !== null) {
+                sections[match[1]] = match[2].trim();
+            }
+            
+            return sections;
+        }
+        
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+        
+        function renderContent(content) {
+            if (typeof content === 'string') {
+                return `<div class="long-text">${escapeHtml(content)}</div>`;
+            }
+            
+            if (Array.isArray(content)) {
+                return content.map(item => {
+                    if (item.type === 'text') {
+                        return `<div class="long-text">${escapeHtml(item.text)}</div>`;
+                    }
+                    return '';
+                }).join('');
+            }
+            
+            return '';
+        }
+        
+        function renderAssistantContent(content) {
+            if (Array.isArray(content) && content[0]?.type === 'text') {
+                const sections = parseAssistantContent(content[0].text);
+                
+                if (Object.keys(sections).length > 0) {
+                    let html = '';
+                    
+                    for (const [key, value] of Object.entries(sections)) {
+                        html += `
+                            <div class="content-section">
+                                <div class="section-title">&lt;${key}&gt;</div>
+                                <div class="section-content">
+                                    ${key === 'action' ? 
+                                        `<div class="code-block">${escapeHtml(value)}</div>` : 
+                                        `<div>${escapeHtml(value)}</div>`
+                                    }
+                                </div>
+                            </div>
+                        `;
+                    }
+                    
+                    return html;
+                }
+            }
+            
+            return renderContent(content);
+        }
+        
+        function visualizeData() {
+            try {
+                let html = '<div class="conversation active">';
+                
+                allData.forEach((data, dataIndex) => {
+                    if (!data.messages || !Array.isArray(data.messages)) {
+                        return;
+                    }
+                    
+                    const messages = data.messages;
+                    
+                    // Add statistics for this conversation
+                    if (allData.length > 1) {
+                        html += `<h2 style="margin-bottom: 20px; color: #667eea;">Conversation ${dataIndex + 1}</h2>`;
+                    }
+                    
+                    html += `
+                        <div class="stats">
+                            <div class="stat-item">
+                                <div class="stat-value">${messages.length}</div>
+                                <div class="stat-label">Total Messages</div>
+                            </div>
+                            <div class="stat-item">
+                                <div class="stat-value">${messages.filter(m => m.role === 'user').length}</div>
+                                <div class="stat-label">User Messages</div>
+                            </div>
+                            <div class="stat-item">
+                                <div class="stat-value">${messages.filter(m => m.role === 'assistant').length}</div>
+                                <div class="stat-label">Assistant Messages</div>
+                            </div>
+                        </div>
+                    `;
+                    
+                    // Render messages
+                    messages.forEach((message, index) => {
+                        const roleClass = message.role === 'user' ? 'role-user' : 'role-assistant';
+                        const roleIcon = message.role === 'user' ? '👤' : '🤖';
+                        const roleName = message.role.charAt(0).toUpperCase() + message.role.slice(1);
+                        
+                        html += `
+                            <div class="message">
+                                <div class="message-header">
+                                    <span class="role-badge ${roleClass}">
+                                        ${roleIcon} ${roleName}
+                                    </span>
+                                </div>
+                                <div class="message-content">
+                                    ${message.role === 'assistant' ? 
+                                        renderAssistantContent(message.content) : 
+                                        renderContent(message.content)
+                                    }
+                                </div>
+                            </div>
+                        `;
+                    });
+                    
+                    if (dataIndex < allData.length - 1) {
+                        html += '<hr style="margin: 40px 0; border: none; border-top: 2px solid #e0e0e0;">';
+                    }
+                });
+                
+                html += '</div>';
+                
+                contentDiv.innerHTML = html;
+                uploadSection.style.display = 'none';
+                controls.classList.add('active');
+                
+            } catch (error) {
+                showError('Visualization error', error.message + '\n\n' + error.stack);
+            }
+        }
+        
+        function showError(title, message) {
+            contentDiv.innerHTML = `
+                <div class="error-message">
+                    <h2>⚠️ ${escapeHtml(title)}</h2>
+                    <p>${escapeHtml(message)}</p>
+                </div>
+            `;
+            uploadSection.style.display = 'block';
+            controls.classList.remove('active');
+        }
+        
+        function resetViewer() {
+            allData = [];
+            contentDiv.innerHTML = '';
+            fileInput.value = '';
+            uploadSection.style.display = 'block';
+            controls.classList.remove('active');
+            fileInfoDiv.innerHTML = '';
+        }
+        
+        // Prevent default drag behavior on the document
+        document.addEventListener('dragover', (e) => {
+            e.preventDefault();
+        });
+        
+        document.addEventListener('drop', (e) => {
+            e.preventDefault();
+        });
+    </script>
+</body>
+</html>

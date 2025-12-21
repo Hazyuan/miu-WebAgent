@@ -151,6 +151,9 @@ class CategoryLLMPolicy:
             unclickable = set(selection_context.get("unclickable_hashes") or [])
             explored = set(selection_context.get("explored_hashes") or [])
             visit_counts = dict(selection_context.get("visit_counts") or {})
+            action_format = selection_context.get("action_format") or "browsergym"
+        else:
+            action_format = "browsergym"
 
         seen_signatures: Set[Tuple[str, str, str]] = set()
         scored: List[Tuple[float, Interaction]] = []
@@ -159,7 +162,7 @@ class CategoryLLMPolicy:
                 continue
             inter = interactions[idx]
             spec = ActionSpec.from_interaction(inter)
-            h = (page_url or "", spec.to_edge_label())
+            h = (page_url or "", spec.to_edge_label(action_format))
             if h in unclickable:
                 continue
             sig = (
@@ -192,7 +195,7 @@ class CategoryLLMPolicy:
                 if id(inter) in seen_ids:
                     continue
                 spec = ActionSpec.from_interaction(inter)
-                h = (page_url or "", spec.to_edge_label())
+                h = (page_url or "", spec.to_edge_label(action_format))
                 if h in unclickable:
                     continue
                 sig = (
