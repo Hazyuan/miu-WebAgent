@@ -28,6 +28,18 @@ def strip_bbox_from_ax_tree(text: str) -> str:
     return re.sub(r"\s*bbox=\[[^\]]*\]", "", text or "")
 
 
+def strip_url_from_ax_tree(text: str) -> str:
+    """
+    Remove inline url annotations from AXTree text lines.
+    """
+    if not text:
+        return text
+    lines = []
+    for line in text.splitlines():
+        lines.append(re.sub(r"\s+url:\s+\S+", "", line))
+    return "\n".join(lines)
+
+
 def normalize_axtree_for_hash(text: str) -> str:
     """
     Normalize AXTree text for hashing by removing volatile ids/bbox.

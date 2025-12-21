@@ -1,18 +1,19 @@
 """
 Outward tree search for HTML pages starting from a base URL.
 
-This package exposes:
-- ReplayGraph: lightweight graph representation of explored pages.
-- BrowserGymRunner: thin wrapper over BrowserGym openended env.
-- extract_interactions: heuristics for clickable and fillable elements.
-- ReplayTreeExplorer: orchestration loop that builds the replay graph.
+Exposes core models and helpers; optional drivers are imported lazily to avoid hard deps.
 """
 
 from .core import Observation, ReplayGraph, GraphNode, fingerprint_dom
-from .drivers import BrowserGymRunner
 from .extractors import extract_interactions, Interaction
 from .policy import LLMPolicy, HeuristicPolicy, CategoryLLMPolicy
 from .pipeline import ReplayTreeExplorer
+
+# Optional: BrowserGym/Playwright drivers may be unavailable in minimal installs.
+try:  # pragma: no cover - optional dependency
+    from .drivers import BrowserGymRunner  # type: ignore
+except Exception:  # pragma: no cover
+    BrowserGymRunner = None  # type: ignore
 
 __all__ = [
     "ReplayGraph",

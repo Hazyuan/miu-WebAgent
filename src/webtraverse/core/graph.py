@@ -24,6 +24,7 @@ class ReplayGraph:
         self.root_url = root_url
         self.nodes: Dict[int, GraphNode] = {}
         self.edges: List[Dict[str, Any]] = []
+        self._edge_keys = set()
         self._next_id = 0
 
     def add_node(
@@ -52,13 +53,16 @@ class ReplayGraph:
         )
         self.nodes[node_id] = node
         if parent_id is not None:
-            self.edges.append(
-                {
-                    "from": parent_id,
-                    "to": node_id,
-                    "action": action_from_parent,
-                }
-            )
+            key = (parent_id, node_id, action_from_parent or "")
+            if key not in self._edge_keys:
+                self._edge_keys.add(key)
+                self.edges.append(
+                    {
+                        "from": parent_id,
+                        "to": node_id,
+                        "action": action_from_parent,
+                    }
+                )
         return node_id
 
     def to_dict(self) -> Dict[str, Any]:
@@ -82,6 +86,12 @@ class ReplayGraph:
             graph.nodes[node.node_id] = node
             if node.node_id > max_id:
                 max_id = node.node_id
-        graph.edges = list(data.get("edges", []))
+        graph.edges = []
+        for e in data.get("edges", []):
+            key = (e.get("from"), e.get("to"), e.get("action") or "")
+            if key in graph._edge_keys:
+                continue
+            graph._edge_keys.add(key)
+            graph.edges.append(e)
         graph._next_id = max_id + 1
         return graph

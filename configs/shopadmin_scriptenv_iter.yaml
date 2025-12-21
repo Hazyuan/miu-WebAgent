@@ -1,9 +1,9 @@
 run:
-  run_id: shopadmin_scriptenv_iter
+  run_id: shopadmin_scriptenv_iter2
   base_url: "http://52.15.66.76:7780/admin"
   output_root: outputs
-  iterations: 5              # number of base+fine loops
-  max_total_nodes: 150       # global cap across loops (0 disables cap)
+  iterations: 6              # number of base+fine loops
+  max_total_nodes: 400       # global cap across loops (0 disables cap)
 
   driver:
     mode: scriptenv
@@ -25,8 +25,8 @@ run:
     - name: base
       explore:
         max_depth: 4
-        max_nodes: 50       # per iteration cap for new nodes in base stage
-        per_page: 10
+        max_nodes: 120       # per iteration cap for new nodes in base stage
+        per_page: 12
         dedup_mode: both
         concurrency: 4
       policy:
@@ -37,11 +37,11 @@ run:
     # 2) Fine-grained (in-page AXTree) stage
     - name: fine_grained
       seed_selector: frontier_diverse
-      seed_limit: 64
+      seed_limit: 96
       explore:
         max_depth: 1
-        max_nodes: 30       # per iteration cap for new nodes in fine stage
-        per_node: 6
+        max_nodes: 80       # per iteration cap for new nodes in fine stage
+        per_node: 8
         dedup_mode: axtree
       policy:
         name: llm_action

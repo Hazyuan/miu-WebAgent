@@ -18,6 +18,7 @@ from ..prompts import PromptManager
 from .fine_grained import SeedNode, load_seed_graph, select_frontier_diverse, select_all_diverse, FineGrainedExplorer
 from .output import persist_stage_outputs, write_graph_html
 from .driver_manager import DriverManager
+from .task_synthesis import TaskSynthesisRunner
 
 logger = logging.getLogger(__name__)
 
@@ -227,8 +228,22 @@ class IterativeRunner:
     def run(self) -> None:
         run_cfg = self.run_cfg
         stages = run_cfg.get("stages") or []
+        task_stages = [s for s in stages if (s.get("kind") or "").lower() == "task_synthesis"]
+        explore_stages = [s for s in stages if (s.get("kind") or "").lower() != "task_synthesis"]
         if not stages:
             raise ValueError("Iterative run requires at least one stage.")
+        if not explore_stages and task_stages:
+            run_root = Path(run_cfg.get("output_root") or "outputs") / (run_cfg.get("run_id") or _default_run_id(""))
+            graph_path = Path(run_cfg.get("seed_graph") or run_root / "outward_graph.json")
+            if not graph_path.exists():
+                logger.warning("No exploration stages and graph %s missing; task_synthesis skipped.", graph_path)
+                return
+            node_dir = run_root / "node_library"
+            for stage in task_stages:
+                TaskSynthesisRunner(stage_cfg=stage, run_root=run_root, pm_shared=self.pm_shared, graph_path=graph_path, node_dir=node_dir).run()
+            return
+
+        stages = explore_stages
         base_stage = None
         fine_stage = None
         if len(stages) == 1:
@@ -284,6 +299,7 @@ class IterativeRunner:
             mode=base_driver_cfg.get("mode", "http"),
             storage_state=base_driver_cfg.get("storage_state"),
             timeout_ms=int(base_driver_cfg.get("timeout_ms", 30000)),
+            include_url_in_axtree=bool(base_driver_cfg.get("include_url_in_axtree", False)),
         )
         base_driver_factory = lambda: base_driver_conf.build(base_url=base_stage_url, auth_dir=Path("auth"))
         base_driver_manager = None
@@ -323,6 +339,7 @@ class IterativeRunner:
                 mode=fine_driver_cfg.get("mode", "http"),
                 storage_state=fine_driver_cfg.get("storage_state"),
                 timeout_ms=int(fine_driver_cfg.get("timeout_ms", 30000)),
+                include_url_in_axtree=bool(fine_driver_cfg.get("include_url_in_axtree", False)),
             )
             fine_driver_factory = lambda: fine_driver_conf.build(base_url=fine_stage_url, auth_dir=Path("auth"))
             fine_pool_size = int(fine_driver_cfg.get("pool_size", fine_explore_cfg.get("concurrency", 1)))
@@ -349,6 +366,7 @@ class IterativeRunner:
         visit_counts: Dict[str, int] = {}
 
         for i in range(iterations):
+            iter_idx = i + 1
             current_nodes = len(graph.nodes) if graph else 0
             if max_total_nodes and current_nodes >= max_total_nodes:
                 logger.info("Reached max_total_nodes=%d; stopping iterations.", max_total_nodes)
@@ -363,6 +381,7 @@ class IterativeRunner:
             base_limit = current_nodes + base_explore.max_nodes
             if max_total_nodes:
                 base_limit = min(base_limit, max_total_nodes)
+            pre_base_ids = set(graph.nodes.keys()) if graph else set()
             driver = base_driver_conf.build(base_url=base_stage_url, auth_dir=Path("auth"))
             if base_driver_manager:
                 base_driver_manager.register(driver)
@@ -395,6 +414,13 @@ class IterativeRunner:
                 if not frontier_ids:
                     frontier_ids = [n.node_id for n in graph.nodes.values() if n.depth < base_explore.max_depth]
                 graph = base_explorer.explore_from_frontier(base_stage_url, graph, frontier_ids)
+            new_base_ids = set(graph.nodes.keys()) - pre_base_ids
+            for nid in new_base_ids:
+                node = graph.nodes.get(nid)
+                if node is None:
+                    continue
+                node.metadata.setdefault("origin", "base")
+                node.metadata["iteration"] = iter_idx
             graph.save(base_output_path)
             persist_stage_outputs(
                 stage_dir=base_stage_dir,
@@ -423,6 +449,7 @@ class IterativeRunner:
                 fine_driver = fine_driver_conf.build(base_url=fine_stage_url, auth_dir=Path("auth")) if fine_driver_conf else None
                 if fine_driver_manager and fine_driver:
                     fine_driver_manager.register(fine_driver)
+                pre_fine_ids = set(graph.nodes.keys())
                 fine_explorer = FineGrainedExplorer(
                     driver=fine_driver,
                     policy=fine_policy,
@@ -457,6 +484,13 @@ class IterativeRunner:
                     url_state_index=fine_explorer.url_state_index,
                 )
                 visit_counts.update(fine_explorer.visit_counts)
+                new_fine_ids = set(graph.nodes.keys()) - pre_fine_ids
+                for nid in new_fine_ids:
+                    node = graph.nodes.get(nid)
+                    if node is None:
+                        continue
+                    node.metadata.setdefault("origin", "fine_grained")
+                    node.metadata["iteration"] = iter_idx
                 write_graph_html(fine_output_path, fine_stage_dir / "graph.html")
                 if hasattr(fine_explorer, "close"):
                     fine_explorer.close()
@@ -471,6 +505,14 @@ class IterativeRunner:
             final_path = run_root / "outward_graph.json"
             graph.save(final_path)
             write_graph_html(final_path, run_root / "graph.html")
+            for stage in task_stages:
+                TaskSynthesisRunner(
+                    stage_cfg=stage,
+                    run_root=run_root,
+                    pm_shared=self.pm_shared,
+                    graph_path=final_path,
+                    node_dir=node_dir,
+                ).run()
 
 
 def run_staged(config: Dict[str, Any]) -> None:

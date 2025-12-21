@@ -146,6 +146,7 @@ class DriverConfig:
     mode: str = "http"  # http | browsergym | playwright | scriptenv
     storage_state: Optional[str] = None
     timeout_ms: int = 30000
+    include_url_in_axtree: bool = False
 
     def build(self, base_url: str, auth_dir: Path):
         resolved_state = _ensure_storage_state(base_url, self.storage_state, auth_dir)
@@ -167,6 +168,7 @@ class DriverConfig:
                 headless=True,
                 storage_state=resolved_state,
                 timeout_ms=self.timeout_ms,
+                include_url_in_axtree=self.include_url_in_axtree,
             )
         raise ValueError(f"Unknown driver mode {self.mode}")
 

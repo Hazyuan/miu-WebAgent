@@ -1,0 +1,22 @@
+run:
+  # 使用现有 shopadmin 探索产物，生成原子级（edge-level）SFT 数据
+  base_url: "http://52.15.66.76:7780/admin"
+  output_root: outputs
+  run_id: "shopadmin_scriptenv_iter"
+  stages:
+    - kind: task_synthesis
+      atomic_agent: "webtraverse.agents.synthesis.atomic.AtomicSynthesizer"
+      atomic_prompt: "atomic_synthesis"
+      agent_config:
+        domain: "shopping_admin"
+        history_len: 0
+        axtree_limit: 1200
+        vibe_config: "src/webtraverse/prompts/templates/vibe_config.json"
+        model: "gpt-4o-mini"
+      sampler:
+        mode: atomic       # 遍历所有 edge
+        edge_limit: 2      # 可调
+      prompts:
+        prompts_dir: src/webtraverse/prompts/templates
+        prompt_overrides: null
+        prompt_site: null

@@ -1,0 +1,23 @@
+run:
+  # 仅运行 task_synthesis 阶段，消费现有探索产物
+  base_url: "http://52.15.66.76:7780/admin"
+  output_root: outputs
+  run_id: "shopadmin_scriptenv_iter"
+  stages:
+    - kind: task_synthesis
+      plan_agent: "webtraverse.agents.synthesis.planning.CompositePlanSynthesizer"
+      thought_agent: "webtraverse.agents.synthesis.planning.CompositeThoughtSynthesizer"
+      agent_config:
+        domain: "shopping_admin"
+        depth_range: [3, 8]
+        history_len: 3
+        axtree_limit: 1200
+        vibe_config: "configs/vibe_config.json"  # 可选，不存在则回退默认
+        model: "gpt-4o-mini"
+      sampler:
+        mode: composite
+        traj_limit: 30
+      prompts:
+        prompts_dir: src/webtraverse/prompts/templates
+        prompt_overrides: null
+        prompt_site: null

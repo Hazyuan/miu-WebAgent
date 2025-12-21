@@ -14,6 +14,9 @@ from .builders import (
     PageTasksPromptBuilder,
     CategorySelectionPromptBuilder,
     ActionSelectionPromptBuilder,
+    PlanSynthesisPromptBuilder,
+    ThoughtSynthesisPromptBuilder,
+    AtomicSynthesisPromptBuilder,
 )
 
 
@@ -27,7 +30,7 @@ class PromptManager:
     overrides: Optional[Dict[str, Any]] = None  # name -> (str | {site: str, default: str})
     site: Optional[str] = None  # optional site key for overrides
 
-    def _override_for(self, name: str) -> Optional[str]:
+    def _override_for(self, name: str) -> Optional[Any]:
         if self.overrides and name in self.overrides:
             ov = self.overrides[name]
             if isinstance(ov, dict):
@@ -37,6 +40,12 @@ class PromptManager:
                     return ov["default"]
             elif isinstance(ov, str):
                 return ov
+        json_path = self.prompts_dir / f"{name}.json"
+        if json_path.exists():
+            try:
+                return json.loads(json_path.read_text(encoding="utf-8"))
+            except Exception:
+                return None
         path = self.prompts_dir / f"{name}.txt"
         if path.exists():
             return path.read_text(encoding="utf-8")
@@ -56,6 +65,12 @@ class PromptManager:
             return CategorySelectionPromptBuilder(system_override=override)
         if name == "action_selection":
             return ActionSelectionPromptBuilder(system_override=override)
+        if name == "plan_synthesis":
+            return PlanSynthesisPromptBuilder(system_override=override)
+        if name == "thought_synthesis":
+            return ThoughtSynthesisPromptBuilder(system_override=override)
+        if name == "atomic_synthesis":
+            return AtomicSynthesisPromptBuilder(system_override=override)
         raise ValueError(f"Unknown prompt builder name: {name}")
 
     @classmethod

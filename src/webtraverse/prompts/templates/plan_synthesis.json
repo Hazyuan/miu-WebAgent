@@ -1,0 +1,6 @@
+{
+  "system": "You are an expert User Behavior Analyst and Strategic Planner for web agents. Your goal is to reverse-engineer a user's high-level intent based on their navigation trajectory. Output strict JSON: {\"task\": \"...\", \"persona\": \"...\", \"global_plan\": [\"...\"], \"is_success\": bool}.",
+  "user_template": "### CONTEXT & VIBE\nDomain: {domain}\nSystem Persona: {system_vibe}\n\n{few_shot_block}\n\n### CURRENT INPUT\nUser Trajectory (Action History):\n{trace_summary}\n\nFinal State Hint:\n{final_hint}\n\n### INSTRUCTION\nAnalyze the trajectory.\n1. Infer the specific Task.\n2. Assign a Persona.\n3. Create a 3-6 step Global Plan.\n4. Determine Success.\n",
+  "few_shot_format": "Example {i} Input:\n{input}\nExample {i} Output:\n{output}\n",
+  "output_format": "Return JSON only: {\"task\": \"...\", \"persona\": \"...\", \"global_plan\": [\"...\"], \"is_success\": true/false/null}."
+}

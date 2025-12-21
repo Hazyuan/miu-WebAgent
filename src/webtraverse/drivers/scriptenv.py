@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ..core import Observation
+from ..core.accessibility import strip_url_from_ax_tree
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,7 @@ class ScriptEnvDriver:
         sleep_after_action: float = 0.5,
         timeout_ms: int = 120000,
         nav_retries: int = 2,
+        include_url_in_axtree: bool = False,
     ):
         self.headless = headless
         self.storage_state = storage_state
@@ -59,6 +61,7 @@ class ScriptEnvDriver:
         self.sleep_after_action = sleep_after_action
         self.timeout_ms = timeout_ms
         self.nav_retries = nav_retries
+        self.include_url_in_axtree = include_url_in_axtree
         self.env = None
         self._config_file: Optional[Path] = None
         self._last_url: Optional[str] = None
@@ -103,6 +106,8 @@ class ScriptEnvDriver:
 
     def _capture_observation(self, obs: dict, info: dict) -> Observation:
         ax_tree_text = obs.get("text", "")
+        if not self.include_url_in_axtree:
+            ax_tree_text = strip_url_from_ax_tree(ax_tree_text)
         meta = info.get("observation_metadata", {}).get("text", {}).get("obs_nodes_info", {}) or {}
         ax_nodes = _parse_ax_nodes(meta)
         page = getattr(self.env, "page", None)

@@ -63,6 +63,10 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     <button id="deleteNodesBtn">Delete Selected Nodes</button>
     <button id="deleteEdgesBtn">Delete Selected Edges</button>
     <button id="exportBtn">Export JSON</button>
+    <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);">
+      <input type="checkbox" id="edgeLabelToggle" checked />
+      显示边标签
+    </label>
     <div class="form-inline">
       <label>New Node Label:</label>
       <input id="newNodeLabel" type="text" placeholder="url or label" size="24" />
@@ -86,6 +90,11 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       const edgeData = __EDGES__;
       const nodesDS = new vis.DataSet(nodeData);
       const edgesDS = new vis.DataSet(edgeData);
+      edgesDS.forEach(edge => {
+        if (!edge.originalLabel) {
+          edgesDS.update({ id: edge.id, originalLabel: edge.label || "" });
+        }
+      });
       const container = document.getElementById('network');
       const data = { nodes: nodesDS, edges: edgesDS };
       const options = {
@@ -124,8 +133,19 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       const addNodeBtn = document.getElementById('addNodeBtn');
       const addEdgeBtn = document.getElementById('addEdgeBtn');
       const exportBtn = document.getElementById('exportBtn');
+      const edgeLabelToggle = document.getElementById('edgeLabelToggle');
 
       let physicsEnabled = resolvedLayout !== "hierarchical";
+      let showEdgeLabels = true;
+
+      const applyEdgeLabels = () => {
+        const updates = [];
+        edgesDS.forEach(edge => {
+          const lbl = edge.originalLabel || "";
+          updates.push({ id: edge.id, label: showEdgeLabels ? lbl : "" });
+        });
+        if (updates.length) edgesDS.update(updates);
+      };
 
       fitBtn.onclick = () => network.fit();
       togglePhysicsBtn.onclick = () => {
@@ -166,10 +186,11 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         const label = document.getElementById('edgeLabel').value.trim();
         if (Number.isNaN(from) || Number.isNaN(to)) return;
         const edgeId = `e_${from}_${to}_${Math.random().toString(36).slice(2, 7)}`;
-        edgesDS.add({ id: edgeId, from, to, label, title: label });
+        edgesDS.add({ id: edgeId, from, to, label, originalLabel: label, title: label });
         document.getElementById('edgeFrom').value = '';
         document.getElementById('edgeTo').value = '';
         document.getElementById('edgeLabel').value = '';
+        applyEdgeLabels();
       };
 
       exportBtn.onclick = () => {
@@ -177,7 +198,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         const edgesData = edgesDS.get();
         const payload = {
           nodes: nodesData,
-          edges: edgesData.map(e => ({ from: e.from, to: e.to, label: e.label, title: e.title })),
+          edges: edgesData.map(e => ({ from: e.from, to: e.to, label: e.originalLabel || e.label, title: e.title })),
         };
         const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
         const url = URL.createObjectURL(blob);
@@ -187,6 +208,12 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         a.click();
         URL.revokeObjectURL(url);
       };
+
+      edgeLabelToggle.onchange = (e) => {
+        showEdgeLabels = e.target.checked;
+        applyEdgeLabels();
+      };
+      applyEdgeLabels();
     })();
   </script>
 </body>
@@ -214,16 +241,24 @@ def build_payload(graph: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
         title = f"Depth: {node.get('depth', 0)}<br>Trace: {trace}"
         meta = meta_by_id.get(node["node_id"], {})
         is_fine = meta.get("origin") == "fine_grained"
-        if has_fine:
-            title += f"<br>Fine-grained: {'yes' if is_fine else 'no'}"
+        iteration = int(meta.get("iteration", 1) or 1)
+        title += f"<br>Stage: {'fine' if is_fine else 'base'} | Iteration: {iteration}"
+        base_palette = ["#60a5fa", "#3b82f6", "#2563eb", "#1d4ed8"]
+        fine_palette = ["#34d399", "#10b981", "#059669", "#047857"]
+        base_idx = (iteration - 1) % len(base_palette)
+        fine_idx = (iteration - 1) % len(fine_palette)
+        node_color = (
+            {"background": fine_palette[fine_idx], "border": "#22c55e"}
+            if is_fine
+            else {"background": base_palette[base_idx], "border": "#38bdf8"}
+        )
         node_entry = {
             "id": node["node_id"],
             "label": label,
             "title": title,
             "level": node.get("depth", 0),
+            "color": node_color,
         }
-        if has_fine and is_fine:
-            node_entry["color"] = {"background": "#10b981", "border": "#34d399"}
         nodes.append(node_entry)
     for edge in graph.get("edges", []):
         child_meta = meta_by_id.get(edge["to"], {})
@@ -250,6 +285,7 @@ def build_payload(graph: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
                 "from": edge["from"],
                 "to": edge["to"],
                 "label": action_label,
+                "originalLabel": action_label,
                 "title": title,
             }
         )
