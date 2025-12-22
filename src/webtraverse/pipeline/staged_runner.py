@@ -23,11 +23,13 @@ from .task_synthesis import TaskSynthesisRunner
 logger = logging.getLogger(__name__)
 
 
-def _default_run_id(base_url: str) -> str:
+def _default_run_id(base_url: str, prefix: str = "") -> str:
     parsed = urlparse(base_url)
     host = parsed.netloc or parsed.path.split("/")[0]
     slug = host.replace(":", "_").replace("/", "_") or "site"
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    if prefix:
+        return f"{prefix}_{stamp}"
     return f"{slug}_{stamp}"
 
 
@@ -246,7 +248,21 @@ class IterativeRunner:
         stages = explore_stages
         base_stage = None
         fine_stage = None
-        if len(stages) == 1:
+        respect_order = bool(run_cfg.get("respect_stage_order", False))
+        if respect_order and len(stages) >= 1:
+            # If respecting order, map by name/kind hints so first stage can be fine_grained.
+            def _is_fine(stage: Dict[str, Any]) -> bool:
+                name = (stage.get("name") or "").lower()
+                kind = (stage.get("kind") or "").lower()
+                return "fine" in name or "fine" in kind
+
+            if _is_fine(stages[0]):
+                fine_stage = stages[0]
+                base_stage = stages[1] if len(stages) > 1 else None
+            else:
+                base_stage = stages[0]
+                fine_stage = stages[1] if len(stages) > 1 else None
+        elif len(stages) == 1:
             base_stage = stages[0]
         else:
             for stage in stages:
@@ -265,7 +281,7 @@ class IterativeRunner:
         # Fine stage should fall back to the main base_url when not explicitly set
         fine_stage_url = (fine_stage.get("base_url") or base_url) if fine_stage else base_url
         output_root = run_cfg.get("output_root") or "outputs"
-        run_id = run_cfg.get("run_id") or _default_run_id(base_url)
+        run_id = run_cfg.get("run_id") or _default_run_id(base_url, run_cfg.get("run_id_prefix", ""))
         run_root = Path(output_root) / run_id
         run_root.mkdir(parents=True, exist_ok=True)
         node_dir = run_root / "node_library"
@@ -350,7 +366,9 @@ class IterativeRunner:
                     warmup=bool(fine_driver_cfg.get("warmup_pool", False)),
                 )
             fine_fp_fn = resolve_fingerprint(fine_explore_cfg.get("dedup_mode", "axtree"))
-        use_signal_guard = bool(run_cfg.get("graceful_shutdown", False))
+        # 默认关闭信号守护，避免 Ctrl+C 拦截/挂起；若需要可显式开启 graceful_shutdown
+        use_signal_guard = False
+        fine_stay_on_page = bool(fine_explore_cfg.get("stay_on_page", False))
 
         base_deduper = Deduper(dedup_mode=base_explore.dedup_mode)
         fine_deduper = Deduper(dedup_mode=fine_explore_cfg.get("dedup_mode", "axtree")) if fine_stage else None
@@ -402,6 +420,7 @@ class IterativeRunner:
                 phase="base",
                 fingerprint_fn=base_fp_fn,
                 use_signal_guard=use_signal_guard,
+                stay_on_page=False,
             )
             if graph is None:
                 graph = base_explorer.explore(base_stage_url)
@@ -462,6 +481,7 @@ class IterativeRunner:
                     driver_manager=fine_driver_manager,
                     fingerprint_fn=fine_fp_fn,
                     use_signal_guard=use_signal_guard,
+                    stay_on_page=fine_stay_on_page,
                 )
                 fine_seed_limit = int(fine_stage.get("seed_limit", fine_explore_cfg.get("seed_limit", 32)))
                 fine_selector = fine_stage.get("seed_selector", "frontier_diverse")
@@ -539,7 +559,7 @@ def run_iterative(config: Dict[str, Any]) -> None:
             cfg_copy_run.pop("base_urls", None)
             cfg_copy_run["base_url"] = url
             if not cfg_copy_run.get("run_id"):
-                cfg_copy_run["run_id"] = _default_run_id(url)
+                cfg_copy_run["run_id"] = _default_run_id(url, cfg_copy_run.get("run_id_prefix", ""))
             elif len(base_urls_multi) > 1:
                 cfg_copy_run["run_id"] = f"{cfg_copy_run['run_id']}_{idx+1}"
             run_iterative(cfg_copy)

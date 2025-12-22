@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 def _default_plan_output(metadata: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "task": metadata.get("task") or "Unknown task",
-        "global_plan": metadata.get("global_plan") or [],
+        "global_plan": metadata.get("global_plan") or "",
         "persona": metadata.get("persona") or "Neutral agent",
         "is_success": metadata.get("is_success"),
         "provenance": metadata.get("provenance") or {},
@@ -22,8 +22,11 @@ def _default_plan_output(metadata: Dict[str, Any]) -> Dict[str, Any]:
 def _merge_plan(plan: Dict[str, Any], fallback: Dict[str, Any]) -> Dict[str, Any]:
     merged = dict(fallback)
     merged.update({k: v for k, v in plan.items() if v is not None})
-    if not isinstance(merged.get("global_plan"), list):
-        merged["global_plan"] = []
+    global_plan = merged.get("global_plan")
+    if isinstance(global_plan, list):
+        merged["global_plan"] = "\n".join(str(step) for step in global_plan if step is not None)
+    elif global_plan is None:
+        merged["global_plan"] = ""
     return merged
 
 

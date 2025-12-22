@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 from ..core import Deduper, ReplayGraph, canonicalize_url, fingerprint_dom
 from ..core.models import ActionSpec
-from ..extractors import Interaction, extract_interactions, extract_webarena_actions
+from ..extractors import Interaction, extract_interactions, extract_webarena_actions, extract_interactions_ax
 from ..io import NodeArtifactWriter
 from ..llm.costs import estimate_cost
 from .annotate import AnnotationPipeline
@@ -44,6 +44,7 @@ class ReplayTreeExplorer:
         driver_manager: Optional[DriverManager] = None,
         fingerprint_fn: Optional[Callable[[object], str]] = None,
         use_signal_guard: bool = False,
+        stay_on_page: bool = False,
     ):
         self.driver = driver
         self.policy = policy
@@ -77,6 +78,7 @@ class ReplayTreeExplorer:
         self._interrupted = False
         self._load_selection_state()
         self._use_signal_guard = use_signal_guard
+        self.stay_on_page = stay_on_page
 
     @contextmanager
     def _signal_guard(self):
@@ -410,21 +412,30 @@ class ReplayTreeExplorer:
             interactions = [i for i in interactions if i.target_url]
             logger.info("Filtered to navigational actions: %d -> %d", nav_before, len(interactions))
         else:
-            interactions = extract_interactions(
-                page_obs.html,
-                base_url=node.url,
-                max_candidates=self.per_page * 3,
-                ax_nodes=getattr(page_obs, "ax_nodes", None),
-            )
+            # ScriptEnv: prefer AX-first extraction to produce id-based actions
+            from ..drivers.scriptenv import ScriptEnvDriver  # local import to avoid optional dep issues
+
+            if isinstance(self.driver, ScriptEnvDriver):
+                interactions = extract_interactions_ax(
+                    getattr(page_obs, "ax_nodes", None),
+                    max_candidates=self.per_page * 4,
+                )
+            else:
+                interactions = extract_interactions(
+                    page_obs.html,
+                    base_url=node.url,
+                    max_candidates=self.per_page * 3,
+                    ax_nodes=getattr(page_obs, "ax_nodes", None),
+                )
             interactions = interactions or []
             if self.require_ax_id:
                 ax_nodes = getattr(page_obs, "ax_nodes", None)
+                before = len(interactions)
+                interactions = [i for i in interactions if i.ax_id]
                 if ax_nodes:
-                    before = len(interactions)
-                    interactions = [i for i in interactions if i.ax_id]
                     logger.info("Filtered interactions by ax_id: %d -> %d", before, len(interactions))
                 else:
-                    logger.warning("AX nodes missing; skip ax_id filter to avoid dropping all interactions.")
+                    logger.warning("AX nodes missing; require_ax_id=True removed all interactions: %d -> %d", before, len(interactions))
         interactions = [i for i in interactions if getattr(i, "action_type", None) in ("click", "type")]
         logger.info("Found %d interactions (top %d)", len(interactions), self.per_page * 3)
         return interactions
@@ -490,6 +501,13 @@ class ReplayTreeExplorer:
             logger.info("    Skipping external visited host=%s (base_host=%s)", visited_host, allowed_host)
             self._mark_unclickable(node.url, interaction)
             return None
+        if self.stay_on_page:
+            from_url = canonicalize_url(node.url)
+            to_url = canonicalize_url(interaction.target_url or next_obs.url or "")
+            if to_url and to_url != from_url:
+                logger.info("    stay_on_page enabled; skip navigation from %s to %s", from_url, to_url)
+                self._mark_unclickable(node.url, interaction)
+                return None
         next_dom = self._fingerprint_obs(next_obs)
         should_skip = False
         with self._state_lock:
@@ -553,6 +571,7 @@ class ReplayTreeExplorer:
 
         self._artifact_writer.persist_node(child_id, graph.nodes[child_id], next_obs)
         self._mark_explored(node.url, spec)
+        self._dedup_edges(graph)
         return child_id
 
     def _annotate_child(self, graph: ReplayGraph, child_id: int, node, interaction: Interaction, next_obs, action_template: str, edge_idx: Optional[int] = None):
@@ -614,6 +633,26 @@ class ReplayTreeExplorer:
             return hashlib.sha256(payload.encode("utf-8")).hexdigest()
         except Exception:
             return payload
+
+    def _dedup_edges(self, graph: ReplayGraph) -> None:
+        """Deduplicate edges by (from, to, canonical action text/selector) ignoring ax_id differences."""
+        seen = set()
+        new_edges = []
+        for e in graph.edges:
+            key = (
+                e.get("from"),
+                e.get("to"),
+                e.get("action_text") or e.get("selector") or e.get("action") or "",
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+            new_edges.append(e)
+        graph.edges = new_edges
+        if hasattr(graph, "_edge_keys"):
+            graph._edge_keys = set()
+            for e in graph.edges:
+                graph._edge_keys.add((e.get("from"), e.get("to"), e.get("action") or ""))
 
     @staticmethod
     def _estimate_cost(model: str, prompt_tokens: int, completion_tokens: int) -> float:

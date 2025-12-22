@@ -1,9 +1,11 @@
 run:
-  run_id: shopadmin_scriptenv_iter2
+  run_id: null            # null => 自动使用 run_id_prefix 或 base_url + 时间戳
+  run_id_prefix: shopadmin_scriptenv_iter
   base_url: "http://52.15.66.76:7780/admin"
   output_root: outputs
-  iterations: 6              # number of base+fine loops
+  iterations: 8              # more loops
   max_total_nodes: 400       # global cap across loops (0 disables cap)
+  respect_stage_order: true   # 按配置顺序执行，可实现先 fine 后 base
 
   driver:
     mode: scriptenv
@@ -21,29 +23,30 @@ run:
     enabled: false
 
   stages:
-    # 1) Base (URL-expanding) stage
+    # 1) Fine-grained (in-page AXTree) stage first, stay on page
+    - name: fine_grained
+      seed_selector: frontier_diverse
+      seed_limit: 120
+      explore:
+        max_depth: 1
+        max_nodes: 200       # larger per iteration fine coverage
+        per_node: 10
+        dedup_mode: axtree
+        stay_on_page: true   # 局限在当前 URL，避免跳转
+      policy:
+        name: llm_action
+        model: gpt-4o-mini
+        max_per_category: 2
+
+    # 2) Base (URL-expanding) stage
     - name: base
       explore:
         max_depth: 4
-        max_nodes: 120       # per iteration cap for new nodes in base stage
-        per_page: 12
+        max_nodes: 60        # smaller per-iter base expansion
+        per_page: 8
         dedup_mode: both
         concurrency: 4
       policy:
         name: category-llm
-        model: gpt-4o-mini
-        max_per_category: 2
-
-    # 2) Fine-grained (in-page AXTree) stage
-    - name: fine_grained
-      seed_selector: frontier_diverse
-      seed_limit: 96
-      explore:
-        max_depth: 1
-        max_nodes: 80       # per iteration cap for new nodes in fine stage
-        per_node: 8
-        dedup_mode: axtree
-      policy:
-        name: llm_action
         model: gpt-4o-mini
         max_per_category: 2

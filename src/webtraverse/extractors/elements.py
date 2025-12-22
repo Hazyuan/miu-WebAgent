@@ -27,6 +27,53 @@ TEXT_INPUT_TYPES = {
     "number",
 }
 
+def extract_interactions_ax(
+    ax_nodes: Optional[List[dict]],
+    max_candidates: int = 200,
+) -> List["Interaction"]:
+    """
+    Build interactions directly from AX nodes (for ScriptEnv). Only set ax_id when present.
+    """
+    if not ax_nodes:
+        return []
+    interactions: List[Interaction] = []
+    click_roles = {"link", "button", "menuitem", "tab", "checkbox", "radio"}
+    type_roles = {"textbox", "combobox", "searchbox", "spinbutton"}
+    for node in ax_nodes:
+        role = normalize_text(node.get("role") or "").lower()
+        name = normalize_text(node.get("name") or "")
+        ax_id = node.get("id") or node.get("nid")
+        if not ax_id:
+            continue
+        if role in click_roles:
+            desc = name or role or f"node-{ax_id}"
+            interactions.append(
+                Interaction(
+                    action_type="click",
+                    selector="",  # ScriptEnv uses ax_id; selector unused.
+                    description=desc,
+                    target_url=None,
+                    text_hint=None,
+                    ax_id=str(ax_id),
+                    score=1.0 + min(len(desc.split()), 6) * 0.5,
+                )
+            )
+        if role in type_roles:
+            desc = name or role or f"field-{ax_id}"
+            interactions.append(
+                Interaction(
+                    action_type="type",
+                    selector="",
+                    description=desc,
+                    target_url=None,
+                    text_hint=desc,
+                    ax_id=str(ax_id),
+                    score=1.5 + min(len(desc.split()), 6) * 0.5,
+                )
+            )
+    interactions.sort(key=lambda i: i.score, reverse=True)
+    return interactions[:max_candidates]
+
 
 @dataclass
 class Interaction:
@@ -142,14 +189,8 @@ def extract_interactions(
             name = normalize_text(node.get("name") or "").lower()
             if name and name in desc_norm:
                 return str(node.get("id"))
-        # 3) fallback: first node with whitelisted role
-        for node in ax_nodes:
-            role = (node.get("role") or "").lower()
-            if role_whitelist and role in role_whitelist:
-                return str(node.get("id"))
-        # 4) final fallback: first ax node id if available
-        first = ax_nodes[0]
-        return str(first.get("id") or first.get("nid") or 0)
+        # no confident match; avoid attaching arbitrary ax_id
+        return None
 
     for inter in interactions:
         inter.ax_id = _match_ax_id(inter.description, inter.action_type)

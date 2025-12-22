@@ -155,6 +155,7 @@ class FineGrainedExplorer(ReplayTreeExplorer):
         driver_manager: Optional[DriverManager] = None,
         fingerprint_fn=None,
         use_signal_guard: bool = False,
+        stay_on_page: bool = False,
     ):
         super().__init__(
             driver=driver,
@@ -171,6 +172,7 @@ class FineGrainedExplorer(ReplayTreeExplorer):
             driver_manager=driver_manager,
             fingerprint_fn=fingerprint_fn,
             use_signal_guard=use_signal_guard,
+            stay_on_page=stay_on_page,
         )
         self.per_node = per_node
         self.prompt_log_path = prompt_log_path

@@ -18,6 +18,7 @@ from ..env import load_env
 logger = logging.getLogger(__name__)
 
 load_env()
+_state_generated: set[str] = set()
 
 
 def _default_paths(base_url: str) -> Tuple[Path, Path]:
@@ -82,7 +83,7 @@ def _infer_site(base_url: Optional[str]) -> Optional[str]:
 def _ensure_storage_state(base_url: str, storage_state: Optional[str], auth_folder: Path) -> Optional[str]:
     """
     If storage_state is provided and exists, return it.
-    Otherwise try to generate via auto_login script for inferred site.
+    Otherwise always regenerate via auto_login script for inferred site.
     """
     if storage_state:
         if Path(storage_state).exists():
@@ -96,7 +97,8 @@ def _ensure_storage_state(base_url: str, storage_state: Optional[str], auth_fold
         return storage_state
 
     target_state = auth_folder / f"{site}_state.json"
-    if target_state.exists():
+    # If we've already generated for this site in this process and the file exists, reuse.
+    if site in _state_generated and target_state.exists():
         return str(target_state)
 
     default_script = Path(__file__).resolve().parent.parent / "scripts" / "auto_login.py"
@@ -117,6 +119,11 @@ def _ensure_storage_state(base_url: str, storage_state: Optional[str], auth_fold
     logger.info("Auto-login: generating storage_state for site=%s via %s", site, script_path)
     auth_folder.mkdir(parents=True, exist_ok=True)
     try:
+        if target_state.exists():
+            try:
+                target_state.unlink()
+            except Exception:
+                pass
         env = os.environ.copy()
         env.setdefault("HOMEPAGE", base_url)
         site_env_map = {
@@ -136,6 +143,7 @@ def _ensure_storage_state(base_url: str, storage_state: Optional[str], auth_fold
 
     if target_state.exists():
         logger.info("Auto-login produced %s", target_state)
+        _state_generated.add(site)
         return str(target_state)
     logger.warning("Auto-login did not produce expected %s; proceed without storage_state.", target_state)
     return storage_state

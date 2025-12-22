@@ -38,14 +38,15 @@ class ActionSpec:
         )
 
     def to_template(self) -> str:
-        label = (self.label or "target").replace("'", "\"")[:120]
+        label = (self.ax_id or self.label or "target").replace("'", "\"")[:120]
         if self.action_type == "click":
-            return f"click('{label}')"
+            return f"click [{label}]"
         if self.action_type == "type":
-            return f"fill('{label}','{self.text_hint or ''}')"
+            content = (self.text_hint or "").replace("'", "\"")[:120]
+            return f"type [{label}] [{content}] [0]"
         if self.action_type == "navigate":
-            return f"goto('{self.target_url or label}')"
-        return f"{self.action_type}:{label}"
+            return f"goto [{self.target_url or label}]"
+        return f"{self.action_type} [{label}]"
 
     def to_edge_label(self) -> str:
         return self.to_template()

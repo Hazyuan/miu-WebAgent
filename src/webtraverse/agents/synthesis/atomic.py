@@ -9,7 +9,7 @@ from ...llm.client import LLMClient
 @dataclass
 class AtomicSynthesizer:
     """
-    Single-step atomic synthesizer (task/persona/global_plan + thought + action) in one call.
+    Single-step atomic synthesizer (task/persona + thought + action) in one call.
     """
 
     config: Dict[str, Any]
@@ -54,9 +54,6 @@ class AtomicSynthesizer:
         fallback = {
             "task": metadata.get("objective") or "Single-step task",
             "persona": metadata.get("persona") or "Neutral agent",
-            "global_plan": [metadata.get("objective") or "Single-step task"],
-            "is_success": None,
-            "current_plan_step": "",
             "observation_summary": "",
             "thought": "",
             "low_level_instruction": action.get("action_template") or action.get("action_desc") or "",

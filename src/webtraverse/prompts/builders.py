@@ -359,7 +359,7 @@ class PlanSynthesisPromptBuilder(BasePromptBuilder):
             You are an expert User Behavior Analyst and Strategic Planner for web agents.
             Your goal is to reverse-engineer a user's high-level intent based on their navigation trajectory.
 
-            Output strict JSON: {"task": "...", "persona": "...", "global_plan": ["..."], "is_success": bool}.
+            Output strict JSON: {"task": "...", "persona": "...", "global_plan": "...", "is_success": bool}. The global_plan must be a single narrative string (not a list).
             """
         )
         if isinstance(self.system_override, str) and self.system_override:
@@ -382,7 +382,7 @@ class PlanSynthesisPromptBuilder(BasePromptBuilder):
                 payload = {
                     "task": ex.get("task") or ex.get("role") or "",
                     "persona": ex.get("persona") or "",
-                    "global_plan": ex.get("global_plan") or [],
+                    "global_plan": ex.get("global_plan") or ex.get("behavior_pattern") or "",
                 }
                 return json.dumps(payload, ensure_ascii=False)
 
@@ -431,7 +431,7 @@ class PlanSynthesisPromptBuilder(BasePromptBuilder):
                 Analyze the trajectory. 
                 1. Infer the specific Task. 
                 2. Assign a Persona. 
-                3. Create a 3-6 step Global Plan. 
+                3. Write a long-range Global Plan as a single narrative (multi-sentence).
                 4. Determine Success.
                 
                 Respond with JSON only.
@@ -471,7 +471,11 @@ class ThoughtSynthesisPromptBuilder(BasePromptBuilder):
     ) -> List[Dict[str, Any]]:
         if isinstance(self.system_override, dict):
             tmpl = self.system_override
-            global_plan_lines = "\n".join(f"- {step}" for step in plan_context.get("global_plan", []) or [])
+            global_plan_val = plan_context.get("global_plan", "")
+            if isinstance(global_plan_val, list):
+                global_plan_lines = "\n".join(f"- {step}" for step in (global_plan_val or []))
+            else:
+                global_plan_lines = str(global_plan_val or "")
             history_block = "\n".join(
                 f"- {h.get('action_str') or h.get('action') or ''}" for h in (history or [])[-3:]
             )
@@ -499,8 +503,12 @@ class ThoughtSynthesisPromptBuilder(BasePromptBuilder):
         context_str = f"Persona: {plan_context.get('persona', 'Agent')}\n"
         context_str += f"Task: {plan_context.get('task', 'Unknown')}\n"
         context_str += "Global Plan:\n"
-        for i, step in enumerate(plan_context.get("global_plan", [])):
-            context_str += f"{i+1}. {step}\n"
+        global_plan_val = plan_context.get("global_plan", "")
+        if isinstance(global_plan_val, list):
+            for i, step in enumerate(global_plan_val):
+                context_str += f"{i+1}. {step}\n"
+        else:
+            context_str += f"{global_plan_val}\n"
         user_blocks.append(self._text_block("Agent Context", context_str))
 
         # State: History & Observation
@@ -547,8 +555,7 @@ class AtomicSynthesisPromptBuilder(BasePromptBuilder):
             You must infer a SINGLE-step task and provide thought/action for the next move.
 
             Output JSON only with fields:
-            {"task": "...", "persona": "...", "global_plan": ["..."], "is_success": null,
-             "current_plan_step": "...", "observation_summary": "...", "thought": "...",
+            {"task": "...", "persona": "...", "observation_summary": "...", "thought": "...",
              "low_level_instruction": "...", "action": {...}}.
             """
         )

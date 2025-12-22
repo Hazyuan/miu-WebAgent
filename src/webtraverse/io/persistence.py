@@ -25,6 +25,8 @@ class NodeArtifactWriter:
             meta_dict = asdict(meta)
             if getattr(obs, "ax_tree_text", None):
                 meta_dict["ax_tree_text"] = obs.ax_tree_text
+            if getattr(obs, "ax_nodes", None):
+                meta_dict["ax_nodes"] = getattr(obs, "ax_nodes")
             (node_dir / "meta.json").write_text(
                 json.dumps(meta_dict, indent=2),
                 encoding="utf-8",

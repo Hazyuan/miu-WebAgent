@@ -14,22 +14,38 @@ from ..core.accessibility import strip_url_from_ax_tree
 logger = logging.getLogger(__name__)
 
 
-def _parse_ax_nodes(obs_nodes_info: dict[str, Any]) -> list[dict[str, Any]]:
+def _parse_ax_nodes_from_text(ax_tree_text: str) -> list[dict[str, Any]]:
+    """Parse nodes directly from ax_tree_text lines to keep ids aligned with the tree text."""
+    nodes = []
+    pattern = re.compile(r"^\[(\d+)\]\s+([A-Za-z]+)\s+'([^']*)'")
+    for line in (ax_tree_text or "").splitlines():
+        m = pattern.match(line.strip())
+        if not m:
+            continue
+        node_id, role, name = m.group(1), m.group(2), m.group(3)
+        nodes.append({"id": node_id, "role": role, "name": name, "text": line})
+    return nodes
+
+
+def _parse_ax_nodes_from_meta(obs_nodes_info: dict[str, Any]) -> list[dict[str, Any]]:
     """
     Convert ScriptBrowserEnv obs_nodes_info into a lightweight list of nodes with id/role/name.
+    If no explicit id can be parsed, id=None (no fallback).
     """
     nodes = []
     pattern = re.compile(r"^\[(\d+)\]\s+([A-Za-z]+)\s+'([^']*)'")
-    for node_id, meta in obs_nodes_info.items():
+    for _, meta in obs_nodes_info.items():
         text = meta.get("text", "") or ""
         role = name = None
+        parsed_id = None
         match = pattern.match(text.strip())
         if match:
+            parsed_id = match.group(1)
             role = match.group(2)
             name = match.group(3)
         nodes.append(
             {
-                "id": node_id,
+                "id": parsed_id,
                 "role": role,
                 "name": name,
                 "text": text,
@@ -105,11 +121,11 @@ class ScriptEnvDriver:
         return env, obs, info
 
     def _capture_observation(self, obs: dict, info: dict) -> Observation:
-        ax_tree_text = obs.get("text", "")
+        meta = info.get("observation_metadata", {}).get("text", {}).get("obs_nodes_info", {}) or {}
+        ax_tree_text = obs.get("text", "") or ""
+        ax_nodes = _parse_ax_nodes_from_text(ax_tree_text) or _parse_ax_nodes_from_meta(meta)
         if not self.include_url_in_axtree:
             ax_tree_text = strip_url_from_ax_tree(ax_tree_text)
-        meta = info.get("observation_metadata", {}).get("text", {}).get("obs_nodes_info", {}) or {}
-        ax_nodes = _parse_ax_nodes(meta)
         page = getattr(self.env, "page", None)
         html = ""
         if page:
@@ -190,7 +206,8 @@ class ScriptEnvDriver:
             try:
                 self.env.close()
             except Exception as exc:  # pragma: no cover
-                logger.warning("Failed to close ScriptBrowserEnv: %s", exc)
+                # ScriptBrowserEnv sometimes complains about thread affinity on close; suppress noisy warning.
+                logger.debug("ScriptBrowserEnv close skipped: %s", exc)
         self.env = None
         if self._config_file and self._config_file.exists():
             try:

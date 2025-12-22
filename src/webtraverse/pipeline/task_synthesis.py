@@ -120,8 +120,13 @@ def _render_sft_prompt(
     step: Dict[str, Any],
     history: List[Dict[str, Any]],
 ) -> tuple[str, str]:
-    global_plan = plan.get("global_plan") or []
-    global_plan_bullets = "\n".join(f"- {step}" for step in global_plan) or "- (none)"
+    global_plan_val = plan.get("global_plan") or ""
+    if isinstance(global_plan_val, list):
+        global_plan_bullets = "\n".join(f"- {step}" for step in global_plan_val) or "- (none)"
+        global_plan_inline = " | ".join(str(step) for step in global_plan_val if step is not None)
+    else:
+        global_plan_bullets = str(global_plan_val) if global_plan_val else "- (none)"
+        global_plan_inline = str(global_plan_val) if global_plan_val else ""
     history_bullets = "\n".join(
         f"- {h.get('thought','')} -> {h.get('action_str') or h.get('action','')}" for h in (history or [])
     ) or "- (none)"
@@ -140,14 +145,14 @@ def _render_sft_prompt(
         tabs=step.get("tabs") or "[]",
         previous_action=previous_action,
         ground_truth_action_json=json.dumps(action_payload, ensure_ascii=False),
-        global_plan_bullets_inline="...",
+        global_plan_bullets_inline=global_plan_inline or "...",
         current_plan_step="...",
         thought="...",
         action_string="...",
     )
     assistant_text = "\n".join(
         [
-            f"<global_plan>{' | '.join(global_plan) if global_plan else ''}</global_plan>",
+            f"<global_plan>{global_plan_inline}</global_plan>",
             f"<current_plan_step>{step.get('current_plan_step','')}</current_plan_step>",
             f"<thought>{step.get('thought','')}</thought>",
             f"<action>```{_action_to_string(action_payload)}```</action>",
@@ -261,7 +266,7 @@ class TaskSynthesisRunner:
                 plan_ctx = {
                     "task": atomic_result.get("task"),
                     "persona": atomic_result.get("persona"),
-                    "global_plan": atomic_result.get("global_plan") or [action_desc] if action_desc else [],
+                    "global_plan": atomic_result.get("global_plan") or action_desc or atomic_result.get("task") or "",
                     "is_success": atomic_result.get("is_success"),
                     "provenance": {"edge_index": idx},
                 }
@@ -270,7 +275,7 @@ class TaskSynthesisRunner:
                     "mode": "atomic",
                     "task": plan_ctx.get("task"),
                     "persona": plan_ctx.get("persona"),
-                    "global_plan": plan_ctx.get("global_plan") or [],
+                    "global_plan": plan_ctx.get("global_plan") or "",
                     "is_success": plan_ctx.get("is_success"),
                     "node_ids": [payload["parent"].node_id, payload["child"].node_id],
                     "provenance": plan_ctx.get("provenance") or {},
@@ -333,7 +338,7 @@ class TaskSynthesisRunner:
                     "mode": "composite",
                     "task": plan_ctx.get("task"),
                     "persona": plan_ctx.get("persona"),
-                    "global_plan": plan_ctx.get("global_plan") or [],
+                    "global_plan": plan_ctx.get("global_plan") or "",
                     "is_success": plan_ctx.get("is_success"),
                     "node_ids": path_payload["node_ids"],
                     "provenance": plan_ctx.get("provenance") or {},
