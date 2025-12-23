@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import logging
 from pathlib import Path
 from typing import Any, Dict, Optional, Sequence
@@ -85,6 +86,17 @@ def write_graph_html(graph_path: Path, html_path: Optional[Path] = None, layout:
     Build a visualization HTML alongside the graph.
     """
     html_path = html_path or (graph_path.parent / "graph.html")
+    def _find_node_library_dir(start_dir: Path) -> Optional[Path]:
+        cur = start_dir
+        for _ in range(4):
+            cand = cur / "node_library"
+            if cand.exists():
+                return cand
+            if cur.parent == cur:
+                break
+            cur = cur.parent
+        return None
+
     try:
         graph = load_graph(graph_path)
         payload = build_payload(graph)

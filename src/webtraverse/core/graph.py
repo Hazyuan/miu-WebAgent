@@ -73,6 +73,21 @@ class ReplayGraph:
         }
 
     def save(self, path: Path) -> None:
+        # best-effort edge dedup before saving (first by action key, then collapse by from->to)
+        by_key = {}
+        for e in self.edges:
+            key = (e.get("from"), e.get("to"), e.get("action") or e.get("selector") or e.get("action_text") or "")
+            cur = by_key.get(key)
+            if cur is None or (not cur.get("target_url") and e.get("target_url")):
+                by_key[key] = e
+        by_pair = {}
+        for e in by_key.values():
+            pair = (e.get("from"), e.get("to"))
+            cur = by_pair.get(pair)
+            if cur is None or (not cur.get("target_url") and e.get("target_url")):
+                by_pair[pair] = e
+        self.edges = list(by_pair.values())
+        self._edge_keys = set((e.get("from"), e.get("to"), e.get("action") or e.get("selector") or e.get("action_text") or "") for e in self.edges)
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
             json.dump(self.to_dict(), f, indent=2)
@@ -88,7 +103,7 @@ class ReplayGraph:
                 max_id = node.node_id
         graph.edges = []
         for e in data.get("edges", []):
-            key = (e.get("from"), e.get("to"), e.get("action") or "")
+            key = (e.get("from"), e.get("to"), e.get("action") or e.get("selector") or e.get("action_text") or "")
             if key in graph._edge_keys:
                 continue
             graph._edge_keys.add(key)

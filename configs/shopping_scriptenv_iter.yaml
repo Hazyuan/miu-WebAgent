@@ -1,15 +1,17 @@
 run:
-  run_id: shopping_scriptenv_iter
-  base_url: "http://52.15.66.76:7770/"
+  run_id: null
+  run_id_prefix: shopping_scriptenv_iter
+  base_url: "http://52.15.66.76:7770"
   output_root: outputs
-  iterations: 3              # number of base+fine loops
-  max_total_nodes: 200       # global cap across loops (0 disables cap)
+  iterations: 15
+  max_total_nodes: 1000
+  respect_stage_order: true
 
   driver:
     mode: scriptenv
     storage_state: null       # null => auto_login 尝试生成
     timeout_ms: 120000
-    pool_size: 2
+    pool_size: 4
     warmup_pool: true
 
   prompts:
@@ -21,29 +23,31 @@ run:
     enabled: false
 
   stages:
-    # 1) Base (URL-expanding) stage
-    - name: base
-      explore:
-        max_depth: 3
-        max_nodes: 32       # per iteration cap for new nodes in base stage
-        per_page: 8
-        dedup_mode: both
-        concurrency: 2
-      policy:
-        name: category-llm
-        model: gpt-4o-mini
-        max_per_category: 2
-
-    # 2) Fine-grained (in-page AXTree) stage
+    # Fine-grained first，先在当前页深挖 AXTree
     - name: fine_grained
-      seed_selector: frontier_diverse
-      seed_limit: 32
+      seed_selector: prev_new
+      seed_limit: 64
       explore:
         max_depth: 1
-        max_nodes: 32       # per iteration cap for new nodes in fine stage
-        per_node: 4
+        max_nodes: 30
+        per_node: 12
         dedup_mode: axtree
+        stay_on_page: false
       policy:
         name: llm_action
         model: gpt-4o-mini
-        max_per_category: 2
+        max_per_category: 3
+
+    # Base 扩张 URL 覆盖
+    - name: base
+      seed_selector: prev_new
+      explore:
+        max_depth: 1
+        max_nodes: 30
+        per_page: 15
+        dedup_mode: both
+        concurrency: 4
+      policy:
+        name: category-llm
+        model: gpt-4o-mini
+        max_per_category: 3

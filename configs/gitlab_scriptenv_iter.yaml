@@ -1,0 +1,53 @@
+run:
+  run_id: null
+  run_id_prefix: gitlab_scriptenv_iter
+  base_url: "http://52.15.66.76:8023"
+  output_root: outputs
+  iterations: 8
+  max_total_nodes: 800
+  respect_stage_order: true
+
+  driver:
+    mode: scriptenv
+    storage_state: null       # null => auto_login 尝试生成
+    timeout_ms: 120000
+    pool_size: 4
+    warmup_pool: true
+
+  prompts:
+    prompts_dir: src/webtraverse/prompts/templates
+    prompt_overrides: null
+    prompt_site: null
+
+  annotate:
+    enabled: false
+
+  stages:
+    # Fine-grained first to harvest in-page controls (issue lists, buttons, etc.)
+    - name: fine_grained
+      seed_selector: prev_new
+      seed_limit: 48
+      explore:
+        max_depth: 2
+        max_nodes: 160
+        per_node: 10
+        dedup_mode: axtree
+        stay_on_page: false
+      policy:
+        name: llm_action
+        model: gpt-4o-mini
+        max_per_category: 3
+
+    # Base stage to expand site structure
+    - name: base
+      seed_selector: prev_new
+      explore:
+        max_depth: 4
+        max_nodes: 120
+        per_page: 12
+        dedup_mode: both
+        concurrency: 4
+      policy:
+        name: category-llm
+        model: gpt-4o-mini
+        max_per_category: 3

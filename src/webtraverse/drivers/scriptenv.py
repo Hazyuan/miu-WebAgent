@@ -19,6 +19,9 @@ def _parse_ax_nodes_from_text(ax_tree_text: str) -> list[dict[str, Any]]:
     nodes = []
     pattern = re.compile(r"^\[(\d+)\]\s+([A-Za-z]+)\s+'([^']*)'")
     for line in (ax_tree_text or "").splitlines():
+        lower = line.lower()
+        if "this tab contains invalid data" in lower or "the information in this tab has been changed" in lower:
+            continue
         m = pattern.match(line.strip())
         if not m:
             continue
@@ -36,6 +39,9 @@ def _parse_ax_nodes_from_meta(obs_nodes_info: dict[str, Any]) -> list[dict[str, 
     pattern = re.compile(r"^\[(\d+)\]\s+([A-Za-z]+)\s+'([^']*)'")
     for _, meta in obs_nodes_info.items():
         text = meta.get("text", "") or ""
+        lower = text.lower()
+        if "this tab contains invalid data" in lower or "the information in this tab has been changed" in lower:
+            continue
         role = name = None
         parsed_id = None
         match = pattern.match(text.strip())
@@ -54,6 +60,18 @@ def _parse_ax_nodes_from_meta(obs_nodes_info: dict[str, Any]) -> list[dict[str, 
             }
         )
     return nodes
+
+
+def _strip_invalid_warning(text: str) -> str:
+    if not text:
+        return text
+    lines = []
+    for line in text.splitlines():
+        lower = line.lower()
+        if "this tab contains invalid data" in lower or "the information in this tab has been changed" in lower:
+            continue
+        lines.append(line)
+    return "\n".join(lines)
 
 
 class ScriptEnvDriver:
@@ -123,6 +141,31 @@ class ScriptEnvDriver:
     def _capture_observation(self, obs: dict, info: dict) -> Observation:
         meta = info.get("observation_metadata", {}).get("text", {}).get("obs_nodes_info", {}) or {}
         ax_tree_text = obs.get("text", "") or ""
+        ax_tree_text = _strip_invalid_warning(ax_tree_text)
+        # If ScriptEnv returned the transient Magento warning, retry once after a short delay.
+        sentinel = ax_tree_text.lower()
+        if self.env and (
+            "this tab contains invalid data" in sentinel
+            or "the information in this tab has been changed" in sentinel
+        ):
+            try:
+                time.sleep(0.5)
+                obs_retry = self.env._get_obs()
+                info_retry = {
+                    "observation_metadata": self.env._get_obs_metadata(),
+                    "page_url": info.get("page_url"),
+                    "page": info.get("page", {}),
+                    "storage_state": info.get("storage_state"),
+                }
+                ax_tree_text_retry = obs_retry.get("text", "") or ""
+                ax_tree_text_retry = _strip_invalid_warning(ax_tree_text_retry)
+                if ax_tree_text_retry and ax_tree_text_retry != ax_tree_text:
+                    obs = obs_retry
+                    info = info_retry
+                    ax_tree_text = ax_tree_text_retry
+            except Exception:
+                pass
+
         ax_nodes = _parse_ax_nodes_from_text(ax_tree_text) or _parse_ax_nodes_from_meta(meta)
         if not self.include_url_in_axtree:
             ax_tree_text = strip_url_from_ax_tree(ax_tree_text)

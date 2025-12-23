@@ -3,14 +3,13 @@ from __future__ import annotations
 import logging
 import queue
 import threading
-import signal
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 from collections import deque, defaultdict
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlparse
 
-from ..core import Deduper, ReplayGraph, canonicalize_url, fingerprint_dom
+from ..core import Deduper, ReplayGraph, canonicalize_url, fingerprint_dom, normalize_text
 from ..core.models import ActionSpec
 from ..extractors import Interaction, extract_interactions, extract_webarena_actions, extract_interactions_ax
 from ..io import NodeArtifactWriter
@@ -43,7 +42,6 @@ class ReplayTreeExplorer:
         phase: str = "base",
         driver_manager: Optional[DriverManager] = None,
         fingerprint_fn: Optional[Callable[[object], str]] = None,
-        use_signal_guard: bool = False,
         stay_on_page: bool = False,
     ):
         self.driver = driver
@@ -64,6 +62,8 @@ class ReplayTreeExplorer:
         self.visit_counts = defaultdict(int)
         self.explored_hashes: set[tuple[str, str]] = set()
         self.unclickable_hashes: set[tuple[str, str]] = set()
+        self.explored_semantics: set[tuple[str, str]] = set()
+        self.unclickable_semantics: set[tuple[str, str]] = set()
         base_dir = node_output_dir.parent if isinstance(node_output_dir, Path) else Path("outputs")
         self.selection_state_path = base_dir / "selection_state.json"
         self._state_lock = threading.Lock()
@@ -77,34 +77,7 @@ class ReplayTreeExplorer:
             self.driver_manager.register(self.driver)
         self._interrupted = False
         self._load_selection_state()
-        self._use_signal_guard = use_signal_guard
         self.stay_on_page = stay_on_page
-
-    @contextmanager
-    def _signal_guard(self):
-        """
-        Handle SIGINT/SIGTERM to request stop while preserving previous handlers.
-        """
-        def handler(signum, frame):
-            logger.warning("Received signal %s; requesting graceful shutdown.", signum)
-            self._stop_event.set()
-            self._interrupted = True
-
-        watched = (signal.SIGINT, signal.SIGTERM)
-        previous = {sig: signal.getsignal(sig) for sig in watched}
-        for sig in watched:
-            try:
-                signal.signal(sig, handler)
-            except Exception:
-                pass
-        try:
-            yield
-        finally:
-            for sig, old in previous.items():
-                try:
-                    signal.signal(sig, old)
-                except Exception:
-                    pass
 
     def _get_driver(self):
         """
@@ -146,6 +119,8 @@ class ReplayTreeExplorer:
             context = {
                 "unclickable_hashes": list(self.unclickable_hashes),
                 "explored_hashes": list(self.explored_hashes),
+                "unclickable_semantics": list(self.unclickable_semantics),
+                "explored_semantics": list(self.explored_semantics),
                 "visit_counts": dict(self.visit_counts),
                 "node_trace": list(node.trace),
             }
@@ -165,7 +140,8 @@ class ReplayTreeExplorer:
         self._interrupted = False
         allowed_host = urlparse(base_url).netloc
         graph = ReplayGraph(root_url=base_url)
-        guard = self._signal_guard() if self._use_signal_guard else nullcontext()
+        # Signal guard disabled to avoid intercepting SIGINT.
+        guard = nullcontext()
         with guard:
             try:
                 root_id = self._init_root_node(graph, base_url)
@@ -245,8 +221,7 @@ class ReplayTreeExplorer:
         allowed_host = urlparse(base_url).netloc
         self._warm_deduper(graph)
         frontier = deque([nid for nid in frontier_node_ids if nid in graph.nodes])
-        guard = self._signal_guard() if self._use_signal_guard else nullcontext()
-        with guard:
+        with nullcontext():
             try:
                 while frontier and len(graph.nodes) < self.max_nodes and not self._stop_event.is_set():
                     node_id = frontier.popleft()
@@ -351,7 +326,12 @@ class ReplayTreeExplorer:
             self._dump_debug_html(node, page_obs)
             return []
 
-        ranked = self._rank_and_sample(node, interactions, getattr(page_obs, "ax_tree_text", None))
+        ranked = self._rank_and_sample(
+            node,
+            interactions,
+            getattr(page_obs, "ax_tree_text", None),
+            ax_nodes=getattr(page_obs, "ax_nodes", None),
+        )
         children: List[int] = []
         taken = 0
         for interaction in ranked:
@@ -378,11 +358,17 @@ class ReplayTreeExplorer:
         h = (canonicalize_url(url), spec.to_edge_label())
         with self._state_lock:
             self.unclickable_hashes.add(h)
+            sem = self._semantic_key(url, spec.action_type, interaction.description or spec.raw_description or "")
+            if sem:
+                self.unclickable_semantics.add(sem)
 
     def _mark_explored(self, url: str, spec: ActionSpec):
         h = (canonicalize_url(url), spec.to_edge_label())
         with self._state_lock:
             self.explored_hashes.add(h)
+            sem = self._semantic_key(url, spec.action_type, spec.raw_description or "")
+            if sem:
+                self.explored_semantics.add(sem)
 
     def _collect_interactions(self, node, page_obs) -> List[Interaction]:
         extra_props = getattr(page_obs, "extra_props", None)
@@ -412,7 +398,7 @@ class ReplayTreeExplorer:
             interactions = [i for i in interactions if i.target_url]
             logger.info("Filtered to navigational actions: %d -> %d", nav_before, len(interactions))
         else:
-            # ScriptEnv: prefer AX-first extraction to produce id-based actions
+            # ScriptEnv: prefer AX-first extraction to produce id-based actions.
             from ..drivers.scriptenv import ScriptEnvDriver  # local import to avoid optional dep issues
 
             if isinstance(self.driver, ScriptEnvDriver):
@@ -437,7 +423,13 @@ class ReplayTreeExplorer:
                 else:
                     logger.warning("AX nodes missing; require_ax_id=True removed all interactions: %d -> %d", before, len(interactions))
         interactions = [i for i in interactions if getattr(i, "action_type", None) in ("click", "type")]
-        logger.info("Found %d interactions (top %d)", len(interactions), self.per_page * 3)
+        logger.info(
+            "Found %d interactions (top %d) node=%s url=%s",
+            len(interactions),
+            self.per_page * 3,
+            getattr(node, "node_id", None),
+            getattr(node, "url", ""),
+        )
         return interactions
 
     def _update_node_valid_actions(self, node_id: int, interactions: List[Interaction]):
@@ -460,8 +452,53 @@ class ReplayTreeExplorer:
         node,
         interactions: List[Interaction],
         axtree_text: Optional[str] = None,
+        ax_nodes: Optional[List[Dict[str, Any]]] = None,
     ) -> List[Interaction]:
+        # Drop semantically repeated interactions on the same URL (fallback to original if all filtered).
+        filtered = []
+        with self._state_lock:
+            explored_sem = set(self.explored_semantics)
+            unclickable_sem = set(self.unclickable_semantics)
+        for inter in interactions:
+            sem = self._semantic_key(node.url, inter.action_type, inter.description or "")
+            if sem and (sem in explored_sem or sem in unclickable_sem):
+                continue
+            filtered.append(inter)
+        if filtered:
+            interactions = filtered
+        # Deduplicate candidates to avoid repeated LLM calls on identical interactions.
+        deduped = []
+        seen = set()
+        for inter in interactions:
+            key = (
+                getattr(inter, "action_type", ""),
+                getattr(inter, "ax_id", "") or "",
+                getattr(inter, "selector", "") or "",
+                getattr(inter, "target_url", "") or "",
+                getattr(inter, "description", "") or getattr(inter, "raw_description", "") or "",
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+            deduped.append(inter)
+        interactions = deduped
+        if interactions:
+            sample = interactions[:5]
+            sample_str = "; ".join(
+                f"{getattr(i,'action_type','')} id={getattr(i,'ax_id','')} tgt={getattr(i,'target_url','')} desc={getattr(i,'description','')}"
+                for i in sample
+            )
+            logger.info(
+                "Ranking %d interactions (node=%s url=%s). Sample: %s",
+                len(interactions),
+                getattr(node, "node_id", None),
+                getattr(node, "url", ""),
+                sample_str,
+            )
+
         selection_context = self._snapshot_selection_context(node, axtree_text)
+        if ax_nodes:
+            selection_context["ax_nodes"] = ax_nodes
         try:
             selection_context["phase"] = getattr(self, "phase", "base")
         except Exception:
@@ -635,24 +672,40 @@ class ReplayTreeExplorer:
             return payload
 
     def _dedup_edges(self, graph: ReplayGraph) -> None:
-        """Deduplicate edges by (from, to, canonical action text/selector) ignoring ax_id differences."""
-        seen = set()
-        new_edges = []
+        """Deduplicate edges aggressively:
+        1) unique by (from, to, action_text/selector/action) keeping one with target_url if available.
+        2) collapse to one edge per (from, to) (prefer with target_url, then lexicographically stable).
+        """
+        # step 1: dedup by full key
+        by_key = {}
         for e in graph.edges:
             key = (
                 e.get("from"),
                 e.get("to"),
                 e.get("action_text") or e.get("selector") or e.get("action") or "",
             )
-            if key in seen:
+            cur = by_key.get(key)
+            if cur is None:
+                by_key[key] = e
                 continue
-            seen.add(key)
-            new_edges.append(e)
-        graph.edges = new_edges
+            if not cur.get("target_url") and e.get("target_url"):
+                by_key[key] = e
+        # step 2: collapse per pair
+        by_pair = {}
+        for e in by_key.values():
+            pair = (e.get("from"), e.get("to"))
+            cur = by_pair.get(pair)
+            if cur is None:
+                by_pair[pair] = e
+                continue
+            # prefer target_url > no target_url; otherwise keep first
+            if (not cur.get("target_url") and e.get("target_url")):
+                by_pair[pair] = e
+        graph.edges = list(by_pair.values())
         if hasattr(graph, "_edge_keys"):
             graph._edge_keys = set()
             for e in graph.edges:
-                graph._edge_keys.add((e.get("from"), e.get("to"), e.get("action") or ""))
+                graph._edge_keys.add((e.get("from"), e.get("to"), e.get("action") or e.get("selector") or e.get("action_text") or ""))
 
     @staticmethod
     def _estimate_cost(model: str, prompt_tokens: int, completion_tokens: int) -> float:
@@ -668,6 +721,8 @@ class ReplayTreeExplorer:
                     self.visit_counts.update(data.get("visit_counts", {}))
                     self.explored_hashes = set(tuple(x) for x in data.get("explored_hashes", []))
                     self.unclickable_hashes = set(tuple(x) for x in data.get("unclickable_hashes", []))
+                    self.explored_semantics = set(tuple(x) for x in data.get("explored_semantics", []))
+                    self.unclickable_semantics = set(tuple(x) for x in data.get("unclickable_semantics", []))
                 logger.info("Loaded selection state from %s", self.selection_state_path)
         except Exception as exc:
             logger.warning("Failed to load selection state: %s", exc)
@@ -681,12 +736,21 @@ class ReplayTreeExplorer:
                     "visit_counts": dict(self.visit_counts),
                     "explored_hashes": list(self.explored_hashes),
                     "unclickable_hashes": list(self.unclickable_hashes),
+                    "explored_semantics": list(self.explored_semantics),
+                    "unclickable_semantics": list(self.unclickable_semantics),
                 }
             self.selection_state_path.parent.mkdir(parents=True, exist_ok=True)
             self.selection_state_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
             logger.info("Saved selection state to %s", self.selection_state_path)
         except Exception as exc:
             logger.warning("Failed to save selection state: %s", exc)
+
+    @staticmethod
+    def _semantic_key(url: str, action_type: str, description: str) -> Optional[tuple[str, str]]:
+        desc = normalize_text(description or "").lower().strip()
+        if not desc:
+            return None
+        return (canonicalize_url(url), f"{action_type}:{desc}")
 
     def _warm_deduper(self, graph: ReplayGraph) -> None:
         with self._state_lock:

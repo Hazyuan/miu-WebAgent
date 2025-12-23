@@ -19,6 +19,7 @@ from .fine_grained import SeedNode, load_seed_graph, select_frontier_diverse, se
 from .output import persist_stage_outputs, write_graph_html
 from .driver_manager import DriverManager
 from .task_synthesis import TaskSynthesisRunner
+from ..llm.usage import collect_usage
 
 logger = logging.getLogger(__name__)
 
@@ -149,13 +150,27 @@ def _pick_seeds(seed_graph_path: Path, selector: str, limit: int, visit_counts: 
     return _pick_seeds_from_lists(nodes, edges, selector, limit, visit_counts)
 
 
-def _pick_seeds_from_lists(nodes: List[Dict[str, Any]], edges: List[Dict[str, Any]], selector: str, limit: int, visit_counts: Dict[str, int]) -> List[SeedNode]:
+def _pick_seeds_from_lists(nodes: List[Dict[str, Any]], edges: List[Dict[str, Any]], selector: str, limit: int, visit_counts: Dict[str, int], iteration: Optional[int] = None) -> List[SeedNode]:
     if selector == "frontier_diverse":
         return select_frontier_diverse(nodes, edges, limit, visit_counts)
     if selector == "all_diverse":
         return select_all_diverse(nodes, limit, visit_counts)
     if selector == "frontier":
         return select_frontier_diverse(nodes, edges, limit, visit_counts)
+    if selector in {"prev_new", "new_iteration"} and iteration is not None:
+        recent = [n for n in nodes if n.get("metadata", {}).get("iteration") == iteration]
+        seeds = [
+            SeedNode(
+                source_node_id=int(n.get("node_id", -1)),
+                url=n.get("url", ""),
+                storage_state=n.get("storage_state"),
+                trace=list(n.get("trace") or []),
+                depth=int(n.get("depth", 0)),
+            )
+            for n in recent[:limit]
+        ]
+        if seeds:
+            return seeds
     if selector == "leaf":
         out_degree = {}
         for e in edges:
@@ -187,6 +202,7 @@ def _graph_to_seed_payload(graph: ReplayGraph, max_depth: Optional[int] = None) 
                 "storage_state": n.storage_state,
                 "trace": list(n.trace),
                 "depth": n.depth,
+                "metadata": n.metadata,
             }
         )
     return {"nodes": nodes, "edges": list(graph.edges)}
@@ -280,6 +296,12 @@ class IterativeRunner:
         base_stage_url = base_stage.get("base_url") or base_url
         # Fine stage should fall back to the main base_url when not explicitly set
         fine_stage_url = (fine_stage.get("base_url") or base_url) if fine_stage else base_url
+        fine_first = False
+        if respect_order and stages:
+            first = stages[0]
+            name0 = (first.get("name") or "").lower()
+            kind0 = (first.get("kind") or "").lower()
+            fine_first = ("fine" in name0) or ("fine" in kind0)
         output_root = run_cfg.get("output_root") or "outputs"
         run_id = run_cfg.get("run_id") or _default_run_id(base_url, run_cfg.get("run_id_prefix", ""))
         run_root = Path(output_root) / run_id
@@ -305,8 +327,11 @@ class IterativeRunner:
             node_dir=str(node_dir),
             clean_output=False,
         )
+        base_policy_name = base_policy_cfg.get("name")
+        if not base_policy_name:
+            base_policy_name = "axtree_selection" if base_driver_cfg.get("mode") == "scriptenv" else "category-llm"
         base_policy = PolicyConfig(
-            name=base_policy_cfg.get("name", "category-llm"),
+            name=base_policy_name,
             model=base_policy_cfg.get("model", "gpt-4o-mini"),
             per_page=base_explore.per_page,
             max_per_category=int(base_policy_cfg.get("max_per_category", 2)),
@@ -366,8 +391,6 @@ class IterativeRunner:
                     warmup=bool(fine_driver_cfg.get("warmup_pool", False)),
                 )
             fine_fp_fn = resolve_fingerprint(fine_explore_cfg.get("dedup_mode", "axtree"))
-        # 默认关闭信号守护，避免 Ctrl+C 拦截/挂起；若需要可显式开启 graceful_shutdown
-        use_signal_guard = False
         fine_stay_on_page = bool(fine_explore_cfg.get("stay_on_page", False))
 
         base_deduper = Deduper(dedup_mode=base_explore.dedup_mode)
@@ -392,76 +415,118 @@ class IterativeRunner:
 
             iter_dir = run_root / f"iter_{i + 1}"
 
-            # --- Base stage ---
             base_stage_dir = iter_dir / (base_stage.get("name") or "base")
             base_stage_dir.mkdir(parents=True, exist_ok=True)
             base_output_path = base_stage_dir / "outward_graph.json"
-            base_limit = current_nodes + base_explore.max_nodes
-            if max_total_nodes:
-                base_limit = min(base_limit, max_total_nodes)
-            pre_base_ids = set(graph.nodes.keys()) if graph else set()
-            driver = base_driver_conf.build(base_url=base_stage_url, auth_dir=Path("auth"))
-            if base_driver_manager:
-                base_driver_manager.register(driver)
-            base_explorer = ReplayTreeExplorer(
-                driver=driver,
-                policy=base_policy,
-                deduper=base_deduper,
-                dedup_mode=base_explore.dedup_mode,
-                max_depth=base_explore.max_depth,
-                max_nodes=base_limit,
-                per_page=base_explore.per_page,
-                node_output_dir=node_dir,
-                annotator=annotator,
-                require_ax_id=True,
-                concurrency=base_explore.concurrency,
-                driver_factory=base_driver_factory,
-                driver_manager=base_driver_manager,
-                phase="base",
-                fingerprint_fn=base_fp_fn,
-                use_signal_guard=use_signal_guard,
-                stay_on_page=False,
-            )
-            if graph is None:
-                graph = base_explorer.explore(base_stage_url)
-            else:
-                payload = _graph_to_seed_payload(graph, max_depth=base_explore.max_depth)
-                seed_limit = int(base_stage.get("seed_limit", base_explore.per_page * 2))
-                selector = base_stage.get("seed_selector", "frontier_diverse")
-                seeds = _pick_seeds_from_lists(payload["nodes"], payload["edges"], selector, seed_limit, visit_counts)
-                frontier_ids = [s.source_node_id for s in seeds if s.source_node_id in graph.nodes]
-                if not frontier_ids:
-                    frontier_ids = [n.node_id for n in graph.nodes.values() if n.depth < base_explore.max_depth]
-                graph = base_explorer.explore_from_frontier(base_stage_url, graph, frontier_ids)
-            new_base_ids = set(graph.nodes.keys()) - pre_base_ids
-            for nid in new_base_ids:
-                node = graph.nodes.get(nid)
-                if node is None:
-                    continue
-                node.metadata.setdefault("origin", "base")
-                node.metadata["iteration"] = iter_idx
-            graph.save(base_output_path)
-            persist_stage_outputs(
-                stage_dir=base_stage_dir,
-                stage_name=base_stage.get("name", "base"),
-                graph=graph,
-                policy=base_policy,
-                explorer=base_explorer,
-                annotator=annotator,
-            )
-            write_graph_html(base_output_path, base_stage_dir / "graph.html")
-            visit_counts.update(base_explorer.visit_counts)
-            if hasattr(base_explorer, "close"):
-                base_explorer.close()
-            if max_total_nodes and len(graph.nodes) >= max_total_nodes:
-                logger.info("Reached max_total_nodes after base stage in iter %d", i + 1)
-                break
-
-            # --- Fine-grained stage ---
+            fine_stage_dir = None
+            fine_output_path = None
             if fine_stage:
                 fine_stage_dir = iter_dir / (fine_stage.get("name") or "fine_grained")
                 fine_stage_dir.mkdir(parents=True, exist_ok=True)
                 fine_output_path = fine_stage_dir / "outward_graph.json"
+
+            def _run_base_stage() -> bool:
+                nonlocal graph, visit_counts
+                base_limit = (len(graph.nodes) if graph else 0) + base_explore.max_nodes
+                if max_total_nodes:
+                    base_limit = min(base_limit, max_total_nodes)
+                pre_base_ids = set(graph.nodes.keys()) if graph else set()
+                driver = base_driver_conf.build(base_url=base_stage_url, auth_dir=Path("auth"))
+                if base_driver_manager:
+                    base_driver_manager.register(driver)
+                base_explorer = ReplayTreeExplorer(
+                    driver=driver,
+                    policy=base_policy,
+                    deduper=base_deduper,
+                    dedup_mode=base_explore.dedup_mode,
+                    max_depth=base_explore.max_depth,
+                    max_nodes=base_limit,
+                    per_page=base_explore.per_page,
+                    node_output_dir=node_dir,
+                    annotator=annotator,
+                    require_ax_id=True,
+                    concurrency=base_explore.concurrency,
+                    driver_factory=base_driver_factory,
+                    driver_manager=base_driver_manager,
+                    phase="base",
+                    fingerprint_fn=base_fp_fn,
+                    stay_on_page=False,
+                )
+                if graph is None:
+                    graph = base_explorer.explore(base_stage_url)
+                else:
+                    payload = _graph_to_seed_payload(graph, max_depth=base_explore.max_depth)
+                    seed_limit = int(base_stage.get("seed_limit", base_explore.per_page * 2))
+                    selector = base_stage.get("seed_selector", "frontier_diverse")
+                    seeds = _pick_seeds_from_lists(payload["nodes"], payload["edges"], selector, seed_limit, visit_counts, iteration=iter_idx)
+                    frontier_ids = [s.source_node_id for s in seeds if s.source_node_id in graph.nodes]
+                    if not frontier_ids:
+                        frontier_ids = [n.node_id for n in graph.nodes.values() if n.depth < base_explore.max_depth]
+                    graph = base_explorer.explore_from_frontier(base_stage_url, graph, frontier_ids)
+                new_base_ids = set(graph.nodes.keys()) - pre_base_ids
+                for nid in new_base_ids:
+                    node = graph.nodes.get(nid)
+                    if node is None:
+                        continue
+                    node.metadata.setdefault("origin", "base")
+                    node.metadata["iteration"] = iter_idx
+                graph.save(base_output_path)
+                try:
+                    summary = collect_usage(getattr(base_policy, "model", ""), [base_policy])
+                    (base_stage_dir / "usage.json").write_text(json.dumps(summary.to_dict(), indent=2), encoding="utf-8")
+                    logger.info(
+                        "LLM usage (base_policy): model=%s calls=%s prompt_tokens=%s completion_tokens=%s est_cost=$%.4f",
+                        getattr(base_policy, "model", ""),
+                        summary.call_count,
+                        summary.prompt_tokens,
+                        summary.completion_tokens,
+                        summary.estimated_cost,
+                    )
+                except Exception:
+                    pass
+                persist_stage_outputs(
+                    stage_dir=base_stage_dir,
+                    stage_name=base_stage.get("name", "base"),
+                    graph=graph,
+                    policy=base_policy,
+                    explorer=base_explorer,
+                    annotator=annotator,
+                )
+                write_graph_html(base_output_path, base_stage_dir / "graph.html")
+                visit_counts.update(base_explorer.visit_counts)
+                if hasattr(base_explorer, "close"):
+                    base_explorer.close()
+                if max_total_nodes and len(graph.nodes) >= max_total_nodes:
+                    logger.info("Reached max_total_nodes after base stage in iter %d", i + 1)
+                    return True
+                return False
+
+            def _run_fine_stage() -> bool:
+                nonlocal graph, visit_counts
+                if not fine_stage:
+                    return False
+                fine_seed_limit = int(fine_stage.get("seed_limit", fine_explore_cfg.get("seed_limit", 32)))
+                fine_selector = fine_stage.get("seed_selector", "frontier_diverse")
+
+                # when graph is empty but fine is first, bootstrap from base_url/fine_stage_url
+                if graph is None:
+                    seed_url = fine_stage_url or base_stage_url
+                    logger.info("Fine-grained bootstrap: graph empty, seeding from %s", seed_url)
+                    graph = ReplayGraph(root_url=seed_url)
+                    seeds = [
+                        SeedNode(
+                            source_node_id=0,
+                            url=seed_url,
+                            storage_state=None,
+                            trace=[],
+                            depth=0,
+                        )
+                    ]
+                else:
+                    payload = _graph_to_seed_payload(graph, max_depth=None)
+                    seeds = _pick_seeds_from_lists(
+                        payload["nodes"], payload["edges"], fine_selector, fine_seed_limit, visit_counts, iteration=iter_idx
+                    )
                 fine_limit = len(graph.nodes) + int(fine_explore_cfg.get("max_nodes", 64))
                 if max_total_nodes:
                     fine_limit = min(fine_limit, max_total_nodes)
@@ -477,18 +542,26 @@ class IterativeRunner:
                     max_nodes=fine_limit,
                     per_node=int(fine_explore_cfg.get("per_node", fine_explore_cfg.get("per_page", 4))),
                     node_output_dir=node_dir,
-                    prompt_log_path=fine_stage_dir / "prompts.jsonl",
+                    prompt_log_path=fine_stage_dir / "prompts.jsonl" if fine_stage_dir else None,
                     driver_manager=fine_driver_manager,
                     fingerprint_fn=fine_fp_fn,
-                    use_signal_guard=use_signal_guard,
                     stay_on_page=fine_stay_on_page,
                 )
-                fine_seed_limit = int(fine_stage.get("seed_limit", fine_explore_cfg.get("seed_limit", 32)))
-                fine_selector = fine_stage.get("seed_selector", "frontier_diverse")
-                payload = _graph_to_seed_payload(graph, max_depth=None)
-                seeds = _pick_seeds_from_lists(payload["nodes"], payload["edges"], fine_selector, fine_seed_limit, visit_counts)
                 graph = fine_explorer.explore_from_seeds(fine_stage_url, seeds, str(base_output_path), base_graph=graph)
                 graph.save(fine_output_path)
+                try:
+                    summary = collect_usage(getattr(fine_policy, "model", ""), [fine_policy])
+                    (fine_stage_dir / "usage.json").write_text(json.dumps(summary.to_dict(), indent=2), encoding="utf-8")
+                    logger.info(
+                        "LLM usage (fine_policy): model=%s calls=%s prompt_tokens=%s completion_tokens=%s est_cost=$%.4f",
+                        getattr(fine_policy, "model", ""),
+                        summary.call_count,
+                        summary.prompt_tokens,
+                        summary.completion_tokens,
+                        summary.estimated_cost,
+                    )
+                except Exception:
+                    pass
                 persist_stage_outputs(
                     stage_dir=fine_stage_dir,
                     stage_name=fine_stage.get("name", "fine_grained"),
@@ -516,6 +589,28 @@ class IterativeRunner:
                     fine_explorer.close()
                 if max_total_nodes and len(graph.nodes) >= max_total_nodes:
                     logger.info("Reached max_total_nodes=%d; stopping at end of iter %d", max_total_nodes, i + 1)
+                    return True
+                return False
+
+            fine_first = False
+            stage_list = (run_cfg.get("stages") or [])
+            if bool(run_cfg.get("respect_stage_order", False)) and stage_list:
+                first_name = (stage_list[0].get("name") or "").lower()
+                fine_first = first_name in {"fine_grained", "fine", "fine-grained"}
+
+            if fine_first:
+                stop = _run_fine_stage()
+                if stop:
+                    break
+                stop = _run_base_stage()
+                if stop:
+                    break
+            else:
+                stop = _run_base_stage()
+                if stop:
+                    break
+                stop = _run_fine_stage()
+                if stop:
                     break
             # update consolidated graph after each iteration (base-only or base+fine)
             final_path = run_root / "outward_graph.json"

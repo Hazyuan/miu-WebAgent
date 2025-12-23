@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 from collections import defaultdict, deque
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
@@ -154,7 +155,6 @@ class FineGrainedExplorer(ReplayTreeExplorer):
         prompt_log_path: Optional[Path] = None,
         driver_manager: Optional[DriverManager] = None,
         fingerprint_fn=None,
-        use_signal_guard: bool = False,
         stay_on_page: bool = False,
     ):
         super().__init__(
@@ -171,7 +171,6 @@ class FineGrainedExplorer(ReplayTreeExplorer):
             phase="fine-grained",
             driver_manager=driver_manager,
             fingerprint_fn=fingerprint_fn,
-            use_signal_guard=use_signal_guard,
             stay_on_page=stay_on_page,
         )
         self.per_node = per_node
@@ -222,7 +221,7 @@ class FineGrainedExplorer(ReplayTreeExplorer):
             if seed_id is not None:
                 frontier.append((seed_id, 0))
 
-        with self._signal_guard():
+        with nullcontext():
             try:
                 while frontier and len(graph.nodes) < self.max_nodes and not self._stop_event.is_set():
                     node_id, fine_depth = frontier.popleft()
@@ -235,7 +234,12 @@ class FineGrainedExplorer(ReplayTreeExplorer):
                     if len(interactions) == 0:
                         self._dump_debug_html(node, page_obs)
                         continue
-                    ranked = self._rank_and_sample(node, interactions, getattr(page_obs, "ax_tree_text", None))
+                    ranked = self._rank_and_sample(
+                        node,
+                        interactions,
+                        getattr(page_obs, "ax_tree_text", None),
+                        ax_nodes=getattr(page_obs, "ax_nodes", None),
+                    )
                     self._log_prompt(node, interactions)
                     taken = 0
                     for interaction in ranked:

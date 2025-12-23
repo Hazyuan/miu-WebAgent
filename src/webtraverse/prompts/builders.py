@@ -282,6 +282,59 @@ class CategorySelectionPromptBuilder(BasePromptBuilder):
         return [sys, user]
 
 
+class AXTreeSelectionPromptBuilder(BasePromptBuilder):
+    """
+    Build messages for AXTree-first selection with element ids.
+    """
+
+    def system_message(self) -> str:
+        override = self._override_text()
+        if override:
+            return override
+        return dedent(
+            """\
+            You are an expert web exploration planner using AXTree element ids.
+            Choose only from the provided elements and return actions using those ids.
+
+            Output JSON only: {"selection":[{"category":"...","actions":[{"action":"CLICK|TYPE","element_id":int,"value":""}]}]}.
+            - Total actions <= per_page; per category actions <= max_per_category.
+            - For TYPE, provide a meaningful value.
+            - Avoid actions marked explored/unclickable in the selection context.
+            """
+        )
+
+    def build_messages(
+        self,
+        page_url: str,
+        elements: List[Dict[str, Any]],
+        per_page: int,
+        max_per_category: int,
+        selection_context: Optional[Dict[str, Any]] = None,
+        phase: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        sys = {"role": "system", "content": [{"type": "text", "text": self.system_message()}]}
+        phase_desc = ""
+        if phase:
+            phase_desc = "fine-grained (prefer in-page state change)" if phase.lower().startswith("fine") else "base/url (prefer new sections)"
+        lines = []
+        lines.append(f"Current URL: {page_url}")
+        if phase_desc:
+            lines.append(f"Stage hint: {phase_desc}")
+        lines.append(f"Top-k requested: {per_page} (max per category: {max_per_category})")
+        lines.append("Selection context (JSON):")
+        lines.append(json.dumps(selection_context or {}, ensure_ascii=False))
+        lines.append("Elements (id, role, name, url, text):")
+        for idx, el in enumerate(elements):
+            lines.append(
+                f"[{idx}] id={el.get('id')} role='{el.get('role')}' name='{el.get('name')}' url='{el.get('url')}' text='{el.get('text')}'"
+            )
+        lines.append(
+            'Respond JSON only: {"selection":[{"category":"...","actions":[{"action":"CLICK|TYPE","element_id":int,"value":""}]}]}'
+        )
+        user = {"role": "user", "content": [{"type": "text", "text": "\n".join(lines)}]}
+        return [sys, user]
+
+
 class ActionSelectionPromptBuilder(BasePromptBuilder):
     """
     Build messages for selecting next actions from candidates.

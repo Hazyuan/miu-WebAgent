@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 
 from ..drivers import BrowserGymRunner, HttpFetcher, PlaywrightDriver
 from ..pipeline import AnnotationPipeline
-from ..policy import CategoryLLMPolicy, HeuristicPolicy, LLMActionPolicy
+from ..policy import AXTreeSelectionPolicy, CategoryLLMPolicy, HeuristicPolicy, LLMActionPolicy
 from ..prompts import PromptManager
 from ..env import load_env
 
@@ -187,7 +187,7 @@ class DriverConfig:
 
 @dataclass
 class PolicyConfig:
-    name: str = "heuristic"  # heuristic | category-llm | llm_action
+    name: str = "heuristic"  # heuristic | category-llm | axtree_selection | llm_action
     model: str = "gpt-4o-mini"
     per_page: int = 6
     max_per_category: int = 2
@@ -205,6 +205,19 @@ class PolicyConfig:
                 per_page=self.per_page,
                 max_per_category=self.max_per_category,
                 prompt_builder=builder,
+            )
+        if self.name in {"axtree_selection", "axtree-llm"}:
+            axtree_builder = None
+            if prompt_manager:
+                try:
+                    axtree_builder = prompt_manager.get_builder("axtree_selection")
+                except Exception:
+                    axtree_builder = None
+            return AXTreeSelectionPolicy(
+                model=self.model,
+                per_page=self.per_page,
+                max_per_category=self.max_per_category,
+                prompt_builder=axtree_builder,
             )
         if self.name == "llm_action":
             action_builder = None

@@ -13,6 +13,7 @@ from .builders import (
     TaskSynthesisPromptBuilder,
     PageTasksPromptBuilder,
     CategorySelectionPromptBuilder,
+    AXTreeSelectionPromptBuilder,
     ActionSelectionPromptBuilder,
     PlanSynthesisPromptBuilder,
     ThoughtSynthesisPromptBuilder,
@@ -63,6 +64,8 @@ class PromptManager:
             return PageTasksPromptBuilder(system_override=override)
         if name == "category_selection":
             return CategorySelectionPromptBuilder(system_override=override)
+        if name == "axtree_selection":
+            return AXTreeSelectionPromptBuilder(system_override=override)
         if name == "action_selection":
             return ActionSelectionPromptBuilder(system_override=override)
         if name == "plan_synthesis":
