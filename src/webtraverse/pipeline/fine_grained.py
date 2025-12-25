@@ -228,8 +228,9 @@ class FineGrainedExplorer(ReplayTreeExplorer):
                     node = graph.nodes[node_id]
                     if fine_depth >= self.max_depth:
                         continue
-                    page_obs = self.driver.restore(node.url, node.storage_state)
+                    page_obs = self._restore_node(node, self.driver)
                     self.visit_counts[canonicalize_url(page_obs.url)] += 1
+                    self._artifact_writer.persist_node(node.node_id, node, page_obs)
                     interactions = self._collect_interactions(node, page_obs)
                     if len(interactions) == 0:
                         self._dump_debug_html(node, page_obs)
@@ -242,11 +243,24 @@ class FineGrainedExplorer(ReplayTreeExplorer):
                     )
                     self._log_prompt(node, interactions)
                     taken = 0
+                    first_action = True
                     for interaction in ranked:
                         if self._stop_event.is_set():
                             break
                         if taken >= self.per_node:
                             break
+                        if not first_action:
+                            try:
+                                self._restore_node(node, self.driver)
+                            except Exception as exc:
+                                logger.warning(
+                                    "Failed to restore node=%s before action=%s: %s",
+                                    getattr(node, "node_id", None),
+                                    getattr(interaction, "description", ""),
+                                    exc,
+                                )
+                                continue
+                        first_action = False
                         child_id = self._execute_and_record(graph, node, interaction, allowed_host)
                         if child_id is not None:
                             frontier.append((child_id, fine_depth + 1))
@@ -280,12 +294,14 @@ class FineGrainedExplorer(ReplayTreeExplorer):
         return graph
 
     def _add_seed_node(self, graph: ReplayGraph, seed: SeedNode, source_graph_path: str) -> Optional[int]:
-        obs = self.driver.restore(seed.url, seed.storage_state)
-        self.visit_counts[canonicalize_url(obs.url)] += 1
-        state_id = self._fingerprint_obs(obs)
-        url_node_id = self._assign_url_node_id(obs.url)
         if seed.source_node_id in graph.nodes:
             node = graph.nodes[seed.source_node_id]
+            node.metadata.setdefault("replay_actions", [])
+            node.metadata.setdefault("replay_root_url", seed.url or node.url)
+            obs = self._restore_node(node, self.driver)
+            self.visit_counts[canonicalize_url(obs.url)] += 1
+            state_id = self._fingerprint_obs(obs)
+            url_node_id = self._assign_url_node_id(obs.url)
             node.metadata.setdefault("source_graph_path", source_graph_path)
             node.metadata.setdefault("source_node_id", seed.source_node_id)
             node.metadata.setdefault("seed", True)
@@ -297,6 +313,10 @@ class FineGrainedExplorer(ReplayTreeExplorer):
             self._record_url_state(url_node_id, state_id, node.node_id)
             self._artifact_writer.persist_node(node.node_id, node, obs)
             return node.node_id
+        obs = self.driver.restore(seed.url, seed.storage_state)
+        self.visit_counts[canonicalize_url(obs.url)] += 1
+        state_id = self._fingerprint_obs(obs)
+        url_node_id = self._assign_url_node_id(obs.url)
         if self.deduper.should_skip(obs.url, state_id):
             return None
         self.deduper.mark(obs.url, state_id)
@@ -317,6 +337,8 @@ class FineGrainedExplorer(ReplayTreeExplorer):
                 "origin": "fine_grained",
                 "ax_nodes_count": len(getattr(obs, "ax_nodes", []) or []),
                 "qa": [],
+                "replay_actions": [],
+                "replay_root_url": seed.url or obs.url,
             },
         )
         self.state_index[state_id] = node_id
@@ -340,6 +362,13 @@ class FineGrainedExplorer(ReplayTreeExplorer):
             logger.info("    Skipping external visited host=%s (base_host=%s)", visited_host, allowed_host)
             self._mark_unclickable(node.url, interaction)
             return None
+        if self.stay_on_page:
+            from_url = canonicalize_url(node.url)
+            to_url = canonicalize_url(next_obs.url or "")
+            if to_url and to_url != from_url:
+                logger.info("    stay_on_page enabled; skip navigation from %s to %s", from_url, to_url)
+                self._mark_unclickable(node.url, interaction)
+                return None
         next_state_id = self._fingerprint_obs(next_obs)
         if next_state_id == node.metadata.get("state_id"):
             self.stage_stats["no_change_actions"] += 1
@@ -347,11 +376,26 @@ class FineGrainedExplorer(ReplayTreeExplorer):
             return None
         existing_id = self.state_index.get(next_state_id)
         url_node_id = self._assign_url_node_id(next_obs.url)
+        replay_actions = list(node.metadata.get("replay_actions", []))
+        replay_actions.append(
+            {
+                "action_type": spec.action_type,
+                "ax_id": spec.ax_id,
+                "description": spec.raw_description or interaction.description or "",
+                "text_hint": spec.text_hint or interaction.text_hint,
+                "target_url": spec.target_url,
+            }
+        )
+        replay_root_url = node.metadata.get("replay_root_url") or node.url
         if existing_id is not None:
             self._record_url_state(url_node_id, next_state_id, existing_id)
             self._add_edge(graph, node.node_id, existing_id, spec.to_edge_label(), interaction, spec)
             self.stage_stats["reused_edges"] += 1
             self._mark_explored(node.url, spec)
+            existing_node = graph.nodes.get(existing_id)
+            if existing_node is not None:
+                existing_node.metadata.setdefault("replay_actions", replay_actions)
+                existing_node.metadata.setdefault("replay_root_url", replay_root_url)
             return None
         if self.deduper.should_skip(next_obs.url, next_state_id):
             self._mark_unclickable(node.url, interaction)
@@ -370,14 +414,16 @@ class FineGrainedExplorer(ReplayTreeExplorer):
                 "selector": interaction.selector,
                 "action_type": spec.action_type,
                 "target_url": spec.target_url,
-                "ax_id": spec.ax_id,
-                "action_desc": spec.raw_description,
-                "action_template": spec.to_template(),
+                "ax_id_parent": spec.ax_id,
+                "action_desc_parent": interaction.description or spec.raw_description,
+                "action_template_parent": spec.to_template(),
                 "ax_nodes_count": len(getattr(next_obs, "ax_nodes", []) or []),
                 "state_id": next_state_id,
                 "url_node_id": url_node_id,
                 "seed": False,
                 "origin": "fine_grained",
+                "replay_actions": replay_actions,
+                "replay_root_url": replay_root_url,
                 "qa": [],
             },
         )

@@ -53,6 +53,7 @@ class LLMClient:
     last_response_format: Optional[Dict[str, Any]] = field(default=None, init=False, repr=False)
     last_model: Optional[str] = field(default=None, init=False, repr=False)
     last_error: Optional[str] = field(default=None, init=False, repr=False)
+    last_caller: Optional[str] = field(default=None, init=False, repr=False)
     debug_dir: Optional[str] = "outputs/llm_debug"
     debug_keep: int = 5
     _debug_history: List[Dict[str, Any]] = field(default_factory=list, init=False, repr=False)
@@ -67,7 +68,12 @@ class LLMClient:
 
             self._client = OpenAI()
 
-    def chat(self, messages: List[Dict[str, Any]], response_format: Optional[Dict[str, Any]] = None) -> str:
+    def chat(
+        self,
+        messages: List[Dict[str, Any]],
+        response_format: Optional[Dict[str, Any]] = None,
+        caller: Optional[str] = None,
+    ) -> str:
         self._ensure_client()
         last_err = None
         delay = self.retry_delay
@@ -79,6 +85,7 @@ class LLMClient:
         self.last_response_format = chosen_format
         self.last_model = self.model
         self.last_error = None
+        self.last_caller = caller
         for attempt in range(self.max_retry + 1):
             try:
                 resp = self._client.chat.completions.create(
@@ -104,6 +111,7 @@ class LLMClient:
 
     def get_last_debug(self) -> Dict[str, Any]:
         return {
+            "caller": self.last_caller,
             "model": self.last_model,
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
@@ -118,6 +126,7 @@ class LLMClient:
             return
         entry = {
             "ts": time.time(),
+            "caller": self.last_caller,
             "model": self.model,
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,

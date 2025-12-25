@@ -263,11 +263,13 @@ def build_payload(graph: Dict[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
     for edge in graph.get("edges", []):
         child_meta = meta_by_id.get(edge["to"], {})
         action_type = child_meta.get("action_type") or edge.get("action_type") or "action"
-        ax_id = child_meta.get("ax_id") or edge.get("ax_id") or ""
+        ax_id = child_meta.get("ax_id_parent") or child_meta.get("ax_id") or edge.get("ax_id") or ""
         target_url = child_meta.get("target_url") or edge.get("target_url") or ""
         action_desc = (
-            child_meta.get("action_desc")
+            child_meta.get("action_desc_parent")
+            or child_meta.get("action_desc")
             or edge.get("action_text")
+            or child_meta.get("action_template_parent")
             or child_meta.get("action_template")
             or edge.get("action")
             or ""

@@ -28,7 +28,11 @@ class AtomicSynthesizer:
         if not self.llm_client:
             return {}
         try:
-            raw = self.llm_client.chat(messages, response_format={"type": "json_object"})
+            raw = self.llm_client.chat(
+                messages,
+                response_format={"type": "json_object"},
+                caller=self.__class__.__name__,
+            )
             import json
 
             return json.loads(raw or "{}")
@@ -56,7 +60,11 @@ class AtomicSynthesizer:
             "persona": metadata.get("persona") or "Neutral agent",
             "observation_summary": "",
             "thought": "",
-            "low_level_instruction": action.get("action_template") or action.get("action_desc") or "",
+            "low_level_instruction": action.get("action_template_parent")
+            or action.get("action_template")
+            or action.get("action_desc_parent")
+            or action.get("action_desc")
+            or "",
             "action": action,
         }
         if not self.prompt_builder:

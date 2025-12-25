@@ -1,4 +1,3 @@
-from .action_selector_agent import ActionSelectorAgent
 from .page_explorer import PageExplorerAgent
 from .synthesis import (
     BasePlanSynthesizer,
@@ -9,7 +8,6 @@ from .synthesis import (
 )
 
 __all__ = [
-    "ActionSelectorAgent",
     "PageExplorerAgent",
     "BasePlanSynthesizer",
     "BaseThoughtSynthesizer",

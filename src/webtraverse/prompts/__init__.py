@@ -3,8 +3,6 @@ from .builders import (
     QAAnnotationPromptBuilder,
     ActionSemanticPromptBuilder,
     TaskSynthesisPromptBuilder,
-    AXTreeSelectionPromptBuilder,
-    ActionSelectionPromptBuilder,
 )
 
 __all__ = [
@@ -12,6 +10,4 @@ __all__ = [
     "QAAnnotationPromptBuilder",
     "ActionSemanticPromptBuilder",
     "TaskSynthesisPromptBuilder",
-    "AXTreeSelectionPromptBuilder",
-    "ActionSelectionPromptBuilder",
 ]

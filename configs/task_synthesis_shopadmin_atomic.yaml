@@ -15,7 +15,7 @@ run:
         model: "gpt-4o-mini"
       sampler:
         mode: atomic       # 遍历所有 edge
-        edge_limit: 2      # 可调
+        edge_limit: 20     # 可调
       prompts:
         prompts_dir: src/webtraverse/prompts/templates
         prompt_overrides: null

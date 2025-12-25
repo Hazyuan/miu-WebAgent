@@ -60,7 +60,7 @@ outputs/<run_id>/<stage_name>/
 - `--max-depth` / `--max-nodes` / `--per-page`
 - `--storage-state`：复用登录态（Playwright storage_state JSON）
 - `--dedup-mode`：`dom` / `url` / `both` / `axtree`
-- `--policy`：`heuristic` / `category-llm` / `llm_action`
+- `--policy`：`heuristic` / `llm_action`
 
 ## 目录结构
 - `src/webtraverse/core/`：核心数据结构、去重、图模型

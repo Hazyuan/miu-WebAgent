@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import queue
 import threading
 from contextlib import nullcontext
@@ -127,6 +128,111 @@ class ReplayTreeExplorer:
         if axtree_text:
             context["axtree_text"] = axtree_text
         return context
+
+    _AX_LINE_RE = re.compile(r"^\[(\d+)\]\s+([A-Za-z]+)\s+(?:'[^']*'|\"[^\"]*\")")
+
+    def _extract_in_page_hint_ids(self, axtree_text: Optional[str]) -> set[str]:
+        if not axtree_text:
+            return set()
+        in_page_ids: set[str] = set()
+        attr_tokens = ("haspopup:", "expanded:", "controls:", "selected:")
+        in_page_containers = {"tablist", "menubar", "menu", "toolbar", "listbox"}
+        in_page_roles = {"link", "tab", "menuitem"}
+        stack: list[tuple[int, str]] = []
+        for line in axtree_text.splitlines():
+            stripped = line.lstrip("\t")
+            depth = len(line) - len(stripped)
+            m = self._AX_LINE_RE.match(stripped)
+            if not m:
+                continue
+            node_id = m.group(1)
+            role = m.group(2).lower()
+            while stack and depth <= stack[-1][0]:
+                stack.pop()
+            lower = stripped.lower()
+            if any(token in lower for token in attr_tokens):
+                in_page_ids.add(node_id)
+            if any(r in in_page_containers for _, r in stack) and role in in_page_roles:
+                in_page_ids.add(node_id)
+            stack.append((depth, role))
+        return in_page_ids
+
+    def _is_base_functional_action(self, interaction: Interaction) -> bool:
+        if interaction.action_type == "type":
+            return True
+        text = normalize_text(f"{interaction.description or ''} {interaction.text_hint or ''}").lower()
+        if not text:
+            return False
+        keywords = ("search", "find", "query", "keyword", "filter", "apply", "submit", "go")
+        return any(k in text for k in keywords)
+
+    def _filter_interactions_by_phase(
+        self,
+        interactions: List[Interaction],
+        current_url: str,
+        axtree_text: Optional[str] = None,
+    ) -> List[Interaction]:
+        phase = (self.phase or "").lower()
+        in_page_hint_ids = self._extract_in_page_hint_ids(axtree_text)
+        if phase.startswith("base"):
+            nav_new: List[Interaction] = []
+            functional: List[Interaction] = []
+            same_url = 0
+            no_url = 0
+            tablist_hint = 0
+            for inter in interactions:
+                if inter.target_url:
+                    if canonicalize_url(inter.target_url) != current_url:
+                        if inter.ax_id and str(inter.ax_id) in in_page_hint_ids:
+                            tablist_hint += 1
+                        nav_new.append(inter)
+                    else:
+                        same_url += 1
+                        if self._is_base_functional_action(inter):
+                            functional.append(inter)
+                else:
+                    no_url += 1
+                    if self._is_base_functional_action(inter):
+                        functional.append(inter)
+            filtered = nav_new + functional
+            if len(filtered) != len(interactions):
+                logger.info(
+                    "Filtered base interactions: total=%d nav_new=%d same_url=%d no_url=%d tablist_hint=%d functional=%d -> %d",
+                    len(interactions),
+                    len(nav_new),
+                    same_url,
+                    no_url,
+                    tablist_hint,
+                    len(functional),
+                    len(filtered),
+                )
+            return filtered
+        if phase.startswith("fine"):
+            in_page: List[Interaction] = []
+            nav_new = 0
+            tablist_hint = 0
+            for inter in interactions:
+                if inter.target_url:
+                    if canonicalize_url(inter.target_url) == current_url:
+                        in_page.append(inter)
+                    else:
+                        if inter.ax_id and str(inter.ax_id) in in_page_hint_ids:
+                            tablist_hint += 1
+                            in_page.append(inter)
+                        else:
+                            nav_new += 1
+                else:
+                    in_page.append(inter)
+            if len(in_page) != len(interactions):
+                logger.info(
+                    "Filtered fine interactions to stay on page: total=%d nav_new=%d tablist_hint=%d -> %d",
+                    len(interactions),
+                    nav_new,
+                    tablist_hint,
+                    len(in_page),
+                )
+            return in_page
+        return interactions
     def explore(self, base_url: str) -> ReplayGraph:
         logger.info(
             "Starting exploration from base_url=%s max_depth=%d max_nodes=%d per_page=%d concurrency=%d",
@@ -315,9 +421,11 @@ class ReplayTreeExplorer:
         if self._stop_event.is_set() or node.depth >= self.max_depth:
             return []
 
-        page_obs = driver.restore(node.url, node.storage_state)
+        page_obs = self._restore_node(node, driver)
         with self._state_lock:
             self.visit_counts[canonicalize_url(page_obs.url)] += 1
+        # Refresh parent snapshot so action_from_parent aligns with this observation's AXTree.
+        self._artifact_writer.persist_node(node.node_id, node, page_obs)
         logger.info("Exploring node_id=%d depth=%d url=%s", node.node_id, node.depth, node.url)
         logger.info("Page HTML length: %d", len(page_obs.html or ""))
 
@@ -352,6 +460,28 @@ class ReplayTreeExplorer:
         except Exception:
             pass
         return children
+
+    def _restore_node(self, node, driver):
+        replay_actions = []
+        replay_root_url = None
+        if isinstance(getattr(node, "metadata", None), dict):
+            replay_actions = list(node.metadata.get("replay_actions") or [])
+            replay_root_url = node.metadata.get("replay_root_url")
+        if replay_actions:
+            base_url = replay_root_url or node.url
+            try:
+                driver.restore(base_url, node.storage_state)
+                if hasattr(driver, "replay_actions"):
+                    return driver.replay_actions(replay_actions)
+                logger.warning("Driver lacks replay_actions; skipping replay for node=%s", getattr(node, "node_id", None))
+            except Exception as exc:
+                logger.warning(
+                    "Replay failed for node=%s url=%s: %s",
+                    getattr(node, "node_id", None),
+                    getattr(node, "url", ""),
+                    exc,
+                )
+        return driver.restore(node.url, node.storage_state)
 
     def _mark_unclickable(self, url: str, interaction: Interaction):
         spec = ActionSpec.from_interaction(interaction)
@@ -423,6 +553,12 @@ class ReplayTreeExplorer:
                 else:
                     logger.warning("AX nodes missing; require_ax_id=True removed all interactions: %d -> %d", before, len(interactions))
         interactions = [i for i in interactions if getattr(i, "action_type", None) in ("click", "type")]
+        current_url = canonicalize_url(getattr(page_obs, "url", None) or node.url)
+        interactions = self._filter_interactions_by_phase(
+            interactions,
+            current_url,
+            axtree_text=getattr(page_obs, "ax_tree_text", None),
+        )
         logger.info(
             "Found %d interactions (top %d) node=%s url=%s",
             len(interactions),
@@ -509,6 +645,16 @@ class ReplayTreeExplorer:
             page_url=node.url,
             selection_context=selection_context,
         )
+        try:
+            if hasattr(self.policy, "last_categories") and self.policy.last_categories:
+                missing = []
+                for idx in list(self.policy.last_categories.keys()):
+                    if not (0 <= int(idx) < len(interactions)):
+                        missing.append(idx)
+                if missing:
+                    logger.info("LLM selections out of range (post-filter): %s", missing)
+        except Exception:
+            pass
         # record category info if available
         categories = getattr(self.policy, "last_categories", None)
         if categories:
@@ -523,6 +669,12 @@ class ReplayTreeExplorer:
         if self._stop_event.is_set():
             return None
         if self.require_ax_id and not interaction.ax_id:
+            logger.info(
+                "    Skipping action without ax_id (require_ax_id=True): type=%s desc=%s target_url=%s",
+                getattr(interaction, "action_type", ""),
+                getattr(interaction, "description", ""),
+                getattr(interaction, "target_url", ""),
+            )
             return None
         target_host = urlparse(interaction.target_url or "").netloc if interaction.target_url else allowed_host
         if target_host and allowed_host and target_host != allowed_host:
@@ -540,7 +692,7 @@ class ReplayTreeExplorer:
             return None
         if self.stay_on_page:
             from_url = canonicalize_url(node.url)
-            to_url = canonicalize_url(interaction.target_url or next_obs.url or "")
+            to_url = canonicalize_url(next_obs.url or "")
             if to_url and to_url != from_url:
                 logger.info("    stay_on_page enabled; skip navigation from %s to %s", from_url, to_url)
                 self._mark_unclickable(node.url, interaction)
@@ -577,9 +729,9 @@ class ReplayTreeExplorer:
                     "selector": interaction.selector,
                     "action_type": spec.action_type,
                     "target_url": spec.target_url,
-                    "ax_id": spec.ax_id,
-                    "action_desc": spec.raw_description,
-                    "action_template": action_template,
+                    "ax_id_parent": spec.ax_id,
+                    "action_desc_parent": interaction.description or spec.raw_description,
+                    "action_template_parent": action_template,
                     "ax_nodes_count": len(getattr(next_obs, "ax_nodes", []) or []),
                     "qa": [],
                 },

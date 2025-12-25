@@ -51,7 +51,7 @@ class AnnotationPipeline:
             logger.info("AnnotationPipeline (dry-run) semantic for edge %s->%s", edge.get("from"), edge.get("to"))
             return {"semantic": ""}
         action_template = edge.get("action_template") or edge.get("label") or ""
-        element_text = node_meta.get("action_desc") or ""
+        element_text = node_meta.get("action_desc_parent") or node_meta.get("action_desc") or ""
         axtree = node_meta.get("ax_tree_text") or ""
         messages = builder.build_messages(
             current_url=node_meta.get("url", ""),

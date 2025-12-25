@@ -177,7 +177,15 @@ class TaskSynthesisPromptBuilder(BasePromptBuilder):
         path_str = json.dumps(path, ensure_ascii=False)
         path_lines = []
         for idx, step in enumerate(path, start=1):
-            semantic = step.get("semantic") or step.get("action_desc") or step.get("action_template") or step.get("action") or ""
+            semantic = (
+                step.get("semantic")
+                or step.get("action_desc_parent")
+                or step.get("action_desc")
+                or step.get("action_template_parent")
+                or step.get("action_template")
+                or step.get("action")
+                or ""
+            )
             src = step.get("source", {}).get("url") or step.get("from_url") or ""
             tgt = step.get("target", {}).get("url") or step.get("to_url") or ""
             path_lines.append(f"{idx}. {semantic} | from={src} -> to={tgt}")
@@ -245,160 +253,54 @@ class CategorySelectionPromptBuilder(BasePromptBuilder):
             return override
         return dedent(
             """\
-            You plan actions for a web exploration agent with a small action space:
-            - Allowed actions: click [id] (trigger/visit) and type [id] [content] (fill text).
-            - Choose only from the provided candidates; stay within per_page and per-category limits.
+            You categorize interactive elements by functional similarity (not by click/type).
+            - Group elements into meaningful functional categories (navigation sections, tabs, filters, dropdowns, settings, rows, etc.).
+            - Choose only from the provided candidates.
+            - Goal: maximize coverage while avoiding repetition.
 
             Use the stage hint:
             - base/url stage: favor actions that open meaningful, distinct URLs (new sections/pages).
             - fine-grained stage: favor in-page controls that change state/AXTree without URL changes (tabs, dropdowns, expanders, filters).
 
-            Output JSON only: {"selection": [{"category": "...", "indexes": [int, ...]}, ...]}.
+            Output JSON only: {"selection": [{"category": "...", "elements": [{"element_id": "...", "value": ""}]}]}.
+            - element_id must come from the candidates (AXTree id/ax_id).
+            - Provide a short value only when TYPE is appropriate; otherwise keep value empty.
+            - Do NOT worry about limits; the system will cap per-category and total counts.
             """
         )
 
     def build_messages(
         self,
-        page_summary: str,
         interactions: List[Dict[str, str]],
         per_page: int,
         max_per_category: int,
         phase: Optional[str] = None,
-    ) -> List[Dict[str, Any]]:
-        sys = {"role": "system", "content": [{"type": "text", "text": self.system_message()}]}
-        stage_note = "fine-grained (in-page state exploration)" if (phase or "").lower().startswith("fine") else "base/url (push to new URLs)"
-        lines = []
-        lines.append(f"Stage hint: {stage_note}")
-        lines.append(f"Current page: {page_summary or 'N/A'}")
-        lines.append("Candidates (index, type, text, selector, target_url):")
-        for idx, inter in enumerate(interactions):
-            lines.append(
-                f"[{idx}] type={inter.get('action_type')} text='{inter.get('description')}' selector='{inter.get('selector')}' target_url='{inter.get('target_url')}'"
-            )
-        lines.append(
-            f"Return JSON selection with per-category count <= {max_per_category} and total count <= {per_page} (0-based indexes)."
-        )
-        user = {"role": "user", "content": [{"type": "text", "text": "\n".join(lines)}]}
-        return [sys, user]
-
-
-class AXTreeSelectionPromptBuilder(BasePromptBuilder):
-    """
-    Build messages for AXTree-first selection with element ids.
-    """
-
-    def system_message(self) -> str:
-        override = self._override_text()
-        if override:
-            return override
-        return dedent(
-            """\
-            You are an expert web exploration planner using AXTree element ids.
-            Choose only from the provided elements and return actions using those ids.
-
-            Output JSON only: {"selection":[{"category":"...","actions":[{"action":"CLICK|TYPE","element_id":int,"value":""}]}]}.
-            - Total actions <= per_page; per category actions <= max_per_category.
-            - For TYPE, provide a meaningful value.
-            - Avoid actions marked explored/unclickable in the selection context.
-            """
-        )
-
-    def build_messages(
-        self,
-        page_url: str,
-        elements: List[Dict[str, Any]],
-        per_page: int,
-        max_per_category: int,
-        selection_context: Optional[Dict[str, Any]] = None,
-        phase: Optional[str] = None,
-    ) -> List[Dict[str, Any]]:
-        sys = {"role": "system", "content": [{"type": "text", "text": self.system_message()}]}
-        phase_desc = ""
-        if phase:
-            phase_desc = "fine-grained (prefer in-page state change)" if phase.lower().startswith("fine") else "base/url (prefer new sections)"
-        lines = []
-        lines.append(f"Current URL: {page_url}")
-        if phase_desc:
-            lines.append(f"Stage hint: {phase_desc}")
-        lines.append(f"Top-k requested: {per_page} (max per category: {max_per_category})")
-        lines.append("Selection context (JSON):")
-        lines.append(json.dumps(selection_context or {}, ensure_ascii=False))
-        lines.append("Elements (id, role, name, url, text):")
-        for idx, el in enumerate(elements):
-            lines.append(
-                f"[{idx}] id={el.get('id')} role='{el.get('role')}' name='{el.get('name')}' url='{el.get('url')}' text='{el.get('text')}'"
-            )
-        lines.append(
-            'Respond JSON only: {"selection":[{"category":"...","actions":[{"action":"CLICK|TYPE","element_id":int,"value":""}]}]}'
-        )
-        user = {"role": "user", "content": [{"type": "text", "text": "\n".join(lines)}]}
-        return [sys, user]
-
-
-class ActionSelectionPromptBuilder(BasePromptBuilder):
-    """
-    Build messages for selecting next actions from candidates.
-    """
-
-    def system_message(self) -> str:
-        override = self._override_text()
-        if override:
-            return override
-        return dedent(
-            """\
-            You are an expert web exploration planner. Use ONLY the provided candidate actions:
-            - click [id] (trigger/open an element)
-            - type [id] [content] (fill text)
-
-            Output JSON only: {"indexes":[...], "rationale":"..."}.
-
-            Priorities (high -> low):
-            1) Actions likely to reveal new content or state changes (tabs, filters, expanders, menus, pagination).
-            2) Navigational actions that lead to new sections/pages within the site.
-            3) Useful form interactions that reveal content (search, sort).
-
-            Avoid:
-            - Candidates marked as explored/unclickable.
-            - Redundant actions that likely keep the page unchanged.
-
-            If nothing is worthwhile, return {"indexes": [], "rationale": "..."}.
-            """
-        )
-
-    def build_messages(
-        self,
-        page_url: str,
-        node_trace: List[str],
-        interactions: List[Dict[str, Any]],
-        selection_context: Dict[str, Any],
-        top_k: int,
         axtree_text: Optional[str] = None,
-        phase: Optional[str] = None,
+        input_mode: str = "axtree+actions",
     ) -> List[Dict[str, Any]]:
-        sys = {"role": "system", "content": [{"type": "text", "text": self.system_message()}]}
+        phase_lc = (phase or "").lower()
+        sys_text = self.system_message()
+        if phase_lc.startswith("base"):
+            sys_text += "\nStage: base/url. Prioritize links that open new URLs/sections."
+        elif phase_lc.startswith("fine"):
+            sys_text += "\nStage: fine-grained. Prioritize in-page controls (dropdowns, sidebars, tabs, expanders) and search/type."
+        sys = {"role": "system", "content": [{"type": "text", "text": sys_text}]}
         lines = []
-        lines.append(f"Current URL: {page_url}")
-        if phase:
-            phase_desc = "fine-grained (prefer in-page state change even if URL stays the same)" if phase.lower().startswith("fine") else "base/url (prefer navigation to new URLs/sections)"
-            lines.append(f"Stage hint: {phase_desc}")
-        if node_trace:
-            lines.append("Action trace:")
-            lines.extend([f"- {step}" for step in node_trace[-6:]])
-        lines.append(f"Top-k requested: {top_k}")
-        if axtree_text:
+        input_mode_lc = (input_mode or "").lower()
+        include_axtree = input_mode_lc not in {"actions_only", "candidates_only", "nodes_only"}
+        if include_axtree and axtree_text:
             lines.append("AXTree (truncated):")
             lines.append(axtree_text[:4000])
-        lines.append("Selection context (JSON):")
-        lines.append(json.dumps(selection_context or {}, ensure_ascii=False))
-        lines.append("Candidates:")
-        for idx, inter in enumerate(interactions):
+        lines.append("Actionable nodes (from the same AXTree observation):")
+        for inter in interactions:
             lines.append(
-                f"[{idx}] type={inter.get('action_type')} text='{inter.get('description')}' "
-                f"selector='{inter.get('selector')}' target_url='{inter.get('target_url')}' ax_id='{inter.get('ax_id')}'"
+                f"id='{inter.get('ax_id')}' text='{inter.get('description')}' "
+                f"target_url='{inter.get('target_url')}' action_type='{inter.get('action_type')}'"
             )
-        lines.append('Respond JSON only: {"indexes":[...], "rationale":"..."}')
         user = {"role": "user", "content": [{"type": "text", "text": "\n".join(lines)}]}
         return [sys, user]
+
+
 
 
 class PlanSynthesisPromptBuilder(BasePromptBuilder):

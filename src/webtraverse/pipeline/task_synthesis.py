@@ -58,12 +58,12 @@ def _write_jsonl(path: Path, rows: List[Dict[str, Any]]):
 
 def _action_to_string(action: Dict[str, Any]) -> str:
     action_type = (action.get("action_type") or action.get("type") or "").lower()
-    ax_id = action.get("ax_id") or action.get("element_id") or action.get("id") or ""
+    ax_id = action.get("ax_id_parent") or action.get("ax_id") or action.get("element_id") or action.get("id") or ""
     selector = action.get("selector") or ""
     target_url = action.get("target_url") or ""
     text_hint = action.get("text_hint") or ""
-    template = action.get("action_template") or ""
-    action_desc = action.get("action_desc") or ""
+    template = action.get("action_template_parent") or action.get("action_template") or ""
+    action_desc = action.get("action_desc_parent") or action.get("action_desc") or ""
 
     def _extract_fill_text(tpl: str) -> str:
         if "fill(" in tpl and "'" in tpl:
@@ -238,11 +238,22 @@ class TaskSynthesisRunner:
             edge_limit = sampler_cfg.get("edge_limit")
             for idx, payload in enumerate(iter_atomic_edges(nodes, graph["edges"], limit=edge_limit)):
                 obs = payload["child"].ax_tree_text or payload["child"].html[:2000]
-                action_desc = payload["action"].get("action_desc") or payload["action"].get("action_template") or payload["action"].get("action_type")
+                action_desc = (
+                    payload["action"].get("action_desc_parent")
+                    or payload["action"].get("action_desc")
+                    or payload["action"].get("action_template_parent")
+                    or payload["action"].get("action_template")
+                    or payload["action"].get("action_type")
+                )
                 meta = {
                     "objective": action_desc or "",
                     "url": payload["child"].url,
-                    "previous_action": payload["parent"].metadata.get("action_template") if hasattr(payload["parent"], "metadata") else "",
+                    "previous_action": (
+                        payload["parent"].metadata.get("action_template_parent")
+                        if hasattr(payload["parent"], "metadata")
+                        else ""
+                    )
+                    or (payload["parent"].metadata.get("action_template") if hasattr(payload["parent"], "metadata") else ""),
                     "vibe": vibe,
                     "domain": agent_cfg.get("domain"),
                     "provenance": {"edge_index": idx},
@@ -289,7 +300,13 @@ class TaskSynthesisRunner:
                     "thought": atomic_result.get("thought", ""),
                     "low_level_instruction": atomic_result.get("low_level_instruction", ""),
                     "action": action_gt,
-                    "previous_action": payload["parent"].metadata.get("action_template") or payload["parent"].metadata.get("action_desc") or "",
+                    "previous_action": (
+                        payload["parent"].metadata.get("action_template_parent")
+                        or payload["parent"].metadata.get("action_desc_parent")
+                        or payload["parent"].metadata.get("action_template")
+                        or payload["parent"].metadata.get("action_desc")
+                        or ""
+                    ),
                     "observation": obs,
                     "url": payload["child"].url,
                     "node_ids": {"parent": payload["parent"].node_id, "child": payload["child"].node_id},
@@ -349,12 +366,16 @@ class TaskSynthesisRunner:
                     parent = path_payload["nodes"][step_idx - 1]
                     child = path_payload["nodes"][step_idx]
                     action = {
-                        "action_template": child.metadata.get("action_template") or child.metadata.get("action_desc") or child.metadata.get("action_type"),
-                        "action_desc": child.metadata.get("action_desc"),
+                        "action_template": child.metadata.get("action_template_parent")
+                        or child.metadata.get("action_template")
+                        or child.metadata.get("action_desc_parent")
+                        or child.metadata.get("action_desc")
+                        or child.metadata.get("action_type"),
+                        "action_desc": child.metadata.get("action_desc_parent") or child.metadata.get("action_desc"),
                         "action_type": child.metadata.get("action_type"),
                         "selector": child.metadata.get("selector"),
                         "target_url": child.metadata.get("target_url"),
-                        "ax_id": child.metadata.get("ax_id"),
+                        "ax_id": child.metadata.get("ax_id_parent") or child.metadata.get("ax_id"),
                     }
                     obs = child.ax_tree_text or child.html[:2000]
                     actor = thought_agent.run(plan_ctx, obs, action, history=history)

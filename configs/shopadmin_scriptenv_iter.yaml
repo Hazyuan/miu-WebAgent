@@ -36,7 +36,8 @@ run:
       policy:
         name: llm_action
         model: gpt-4o-mini
-        max_per_category: 4
+        max_per_category: 5
+        category_input: actions_only
 
     # 2) Base (URL-expanding) stage
     - name: base
@@ -48,6 +49,7 @@ run:
         dedup_mode: both
         concurrency: 4
       policy:
-        name: axtree_selection
+        name: llm_action
         model: gpt-4o-mini
         max_per_category: 4
+        category_input: actions_only

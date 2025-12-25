@@ -27,10 +27,12 @@ class CategoryLLMPolicy:
     temperature: float = 0.2
     openai_client: Optional[LLMClient] = None  # 可注入自定义 client
     prompt_builder: Optional[CategorySelectionPromptBuilder] = None
+    input_mode: str = "axtree+actions"
     last_categories: Dict[int, str] = None  # idx -> category
     call_count: int = 0
     total_prompt_tokens: int = 0
     total_completion_tokens: int = 0
+    _client: Optional[LLMClient] = None
 
     def rank(
         self,
@@ -46,7 +48,15 @@ class CategoryLLMPolicy:
         if selection_context and isinstance(selection_context, dict):
             phase = selection_context.get("phase") or ""
 
-        prompt_messages = self._build_messages(page_summary, interactions, phase=phase)
+        axtree_text = ""
+        if selection_context and isinstance(selection_context, dict):
+            axtree_text = selection_context.get("axtree_text") or ""
+        prompt_messages = self._build_messages(
+            interactions,
+            phase=phase,
+            axtree_text=axtree_text,
+            input_mode=self.input_mode,
+        )
         try:
             logger.info(
                 "CategoryLLMPolicy invoking model=%s with %d interactions (per_page=%d, max_per_category=%d)",
@@ -56,10 +66,10 @@ class CategoryLLMPolicy:
                 self.max_per_category,
             )
             raw = self._call_model(prompt_messages)
-            order_with_cat = self._parse_indexes(raw, len(interactions))
+            order_with_cat = self._parse_selection(raw, interactions)
             order = [idx for idx, _ in order_with_cat]
             self.last_categories = {idx: cat for idx, cat in order_with_cat}
-            logger.info("CategoryLLMPolicy parsed %d indexes from LLM response", len(order))
+            logger.info("CategoryLLMPolicy parsed %d selections from LLM response", len(order))
         except Exception as exc:  # pragma: no cover - 网络/依赖等异常时回退
             logger.warning("CategoryLLMPolicy failed to use LLM response, fallback to heuristic: %s", exc)
             self.last_categories = {}
@@ -78,8 +88,13 @@ class CategoryLLMPolicy:
         """
         调用 OpenAI Chat Completions，返回 content 文本。
         """
-        client = self.openai_client or LLMClient(model=self.model, temperature=self.temperature)
-        resp_text = client.chat(messages=messages, response_format={"type": "json_object"})
+        if self.openai_client is not None:
+            client = self.openai_client
+        else:
+            if self._client is None:
+                self._client = LLMClient(model=self.model, temperature=self.temperature)
+            client = self._client
+        resp_text = client.chat(messages=messages, response_format={"type": "json_object"}, caller=self.__class__.__name__)
         self.call_count = client.token_usage.call_count
         self.total_prompt_tokens = client.token_usage.prompt_tokens
         self.total_completion_tokens = client.token_usage.completion_tokens
@@ -91,7 +106,13 @@ class CategoryLLMPolicy:
         )
         return resp_text
 
-    def _build_messages(self, page_summary: str, interactions: List[Interaction], phase: str = "") -> list:
+    def _build_messages(
+        self,
+        interactions: List[Interaction],
+        phase: str = "",
+        axtree_text: str = "",
+        input_mode: str = "axtree+actions",
+    ) -> list:
         builder = self.prompt_builder or CategorySelectionPromptBuilder()
         payload = [
             {
@@ -99,12 +120,20 @@ class CategoryLLMPolicy:
                 "description": inter.description,
                 "selector": inter.selector,
                 "target_url": inter.target_url,
+                "ax_id": inter.ax_id,
             }
             for inter in interactions
         ]
-        return builder.build_messages(page_summary, payload, self.per_page, self.max_per_category, phase=phase)
+        return builder.build_messages(
+            payload,
+            self.per_page,
+            self.max_per_category,
+            phase=phase,
+            axtree_text=axtree_text,
+            input_mode=input_mode,
+        )
 
-    def _parse_indexes(self, raw: str, n: int) -> List[Tuple[int, str]]:
+    def _parse_selection(self, raw: str, interactions: List[Interaction]) -> List[Tuple[int, str]]:
         try:
             data = json.loads(raw)
         except json.JSONDecodeError:
@@ -114,15 +143,36 @@ class CategoryLLMPolicy:
         order: List[Tuple[int, str]] = []
         seen = set()
         category_counts = {}
+        id_to_idx: Dict[str, int] = {}
+        for idx, inter in enumerate(interactions):
+            if inter.ax_id is not None and str(inter.ax_id) not in id_to_idx:
+                id_to_idx[str(inter.ax_id)] = idx
         for item in selection:
             if not isinstance(item, dict):
                 continue
             category = item.get("category", "_")
-            idxs = item.get("indexes", [])
+            elements = item.get("elements") or item.get("actions") or []
+            for elem in elements:
+                if category_counts.get(category, 0) >= self.max_per_category:
+                    break
+                elem_id = None
+                if isinstance(elem, dict):
+                    elem_id = elem.get("element_id") or elem.get("ax_id") or elem.get("id")
+                else:
+                    elem_id = elem
+                if elem_id is None:
+                    continue
+                idx = id_to_idx.get(str(elem_id))
+                if idx is None or idx in seen:
+                    continue
+                order.append((idx, category))
+                seen.add(idx)
+                category_counts[category] = category_counts.get(category, 0) + 1
+            idxs = item.get("indexes", []) or []
             for idx in idxs:
                 if category_counts.get(category, 0) >= self.max_per_category:
                     break
-                if isinstance(idx, int) and 0 <= idx < n and idx not in seen:
+                if isinstance(idx, int) and 0 <= idx < len(interactions) and idx not in seen:
                     order.append((idx, category))
                     seen.add(idx)
                     category_counts[category] = category_counts.get(category, 0) + 1

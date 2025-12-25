@@ -14,7 +14,7 @@ run:
     enabled: false
   stages:
     - name: fine_grained_random
-      seed_graph: /Users/hzy/Documents/codes/agent/WebTraverse/outputs/shopping_admin_base/base/outward_graph.json
+      seed_graph: /home/heziyuan/project/miu-WebAgent/outputs/shopadmin_scriptenv_iter_20251223_061211/iter_3/base/outward_graph.json
       seed_selector: all_diverse
       seed_limit: 32
       explore:

@@ -48,6 +48,6 @@ run:
         dedup_mode: both
         concurrency: 4
       policy:
-        name: category-llm
+        name: llm_action
         model: gpt-4o-mini
         max_per_category: 3

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 from typing import List, Optional
 from urllib.parse import urljoin
 
@@ -26,6 +27,7 @@ TEXT_INPUT_TYPES = {
     "password",
     "number",
 }
+_URL_PATTERN = re.compile(r"url:\s*(\S+)", re.IGNORECASE)
 
 def extract_interactions_ax(
     ax_nodes: Optional[List[dict]],
@@ -43,6 +45,12 @@ def extract_interactions_ax(
         role = normalize_text(node.get("role") or "").lower()
         name = normalize_text(node.get("name") or "")
         ax_id = node.get("id") or node.get("nid")
+        text = node.get("text") or ""
+        target_url = None
+        if text:
+            match = _URL_PATTERN.search(text)
+            if match:
+                target_url = match.group(1).strip()
         if not ax_id:
             continue
         if role in click_roles:
@@ -52,7 +60,7 @@ def extract_interactions_ax(
                     action_type="click",
                     selector="",  # ScriptEnv uses ax_id; selector unused.
                     description=desc,
-                    target_url=None,
+                    target_url=target_url,
                     text_hint=None,
                     ax_id=str(ax_id),
                     score=1.0 + min(len(desc.split()), 6) * 0.5,

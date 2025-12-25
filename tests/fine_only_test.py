@@ -125,6 +125,7 @@ def main() -> None:
         model=fine_policy_cfg.get("model", "gpt-4o-mini"),
         per_page=per_node,
         max_per_category=int(fine_policy_cfg.get("max_per_category", 2)),
+        category_input=fine_policy_cfg.get("category_input", "axtree+actions"),
     ).build(prompt_manager=prompt_manager)
 
     driver_cfg = {**(run_cfg.get("driver") or {}), **(fine_stage.get("driver") or {})}
@@ -135,6 +136,8 @@ def main() -> None:
         storage_state=driver_cfg.get("storage_state"),
         timeout_ms=int(driver_cfg.get("timeout_ms", 30000)),
         include_url_in_axtree=bool(driver_cfg.get("include_url_in_axtree", False)),
+        post_action_poll_ms=int(driver_cfg.get("post_action_poll_ms", 400)),
+        post_action_max_polls=int(driver_cfg.get("post_action_max_polls", 3)),
     )
     driver = driver_conf.build(base_url=base_url, auth_dir=Path("auth"))
 

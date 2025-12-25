@@ -111,8 +111,17 @@ def run_annotation(graph_path: Path, node_dir: Path, annotator: AnnotationPipeli
     for edge in graph.get("edges", []):
         child_id = edge.get("to")
         child_meta = _load_node_meta(node_dir, child_id)
-        action_template = child_meta.get("action_template") or edge.get("action") or ""
-        action_desc = child_meta.get("action_desc", "") or edge.get("action_desc", "")
+        action_template = (
+            child_meta.get("action_template_parent")
+            or child_meta.get("action_template")
+            or edge.get("action")
+            or ""
+        )
+        action_desc = (
+            child_meta.get("action_desc_parent")
+            or child_meta.get("action_desc", "")
+            or edge.get("action_desc", "")
+        )
         payload = {
             "url": nodes.get(edge.get("from"), {}).get("url", ""),
             "action_desc": action_desc,

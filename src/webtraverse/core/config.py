@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 
 from ..drivers import BrowserGymRunner, HttpFetcher, PlaywrightDriver
 from ..pipeline import AnnotationPipeline
-from ..policy import AXTreeSelectionPolicy, CategoryLLMPolicy, HeuristicPolicy, LLMActionPolicy
+from ..policy import CategoryLLMPolicy, HeuristicPolicy
 from ..prompts import PromptManager
 from ..env import load_env
 
@@ -155,6 +155,8 @@ class DriverConfig:
     storage_state: Optional[str] = None
     timeout_ms: int = 30000
     include_url_in_axtree: bool = False
+    post_action_poll_ms: int = 400
+    post_action_max_polls: int = 3
 
     def build(self, base_url: str, auth_dir: Path):
         resolved_state = _ensure_storage_state(base_url, self.storage_state, auth_dir)
@@ -177,6 +179,8 @@ class DriverConfig:
                 storage_state=resolved_state,
                 timeout_ms=self.timeout_ms,
                 include_url_in_axtree=self.include_url_in_axtree,
+                post_action_poll_ms=self.post_action_poll_ms,
+                post_action_max_polls=self.post_action_max_polls,
             )
         raise ValueError(f"Unknown driver mode {self.mode}")
 
@@ -187,10 +191,11 @@ class DriverConfig:
 
 @dataclass
 class PolicyConfig:
-    name: str = "heuristic"  # heuristic | category-llm | axtree_selection | llm_action
+    name: str = "heuristic"  # heuristic | llm_action
     model: str = "gpt-4o-mini"
     per_page: int = 6
     max_per_category: int = 2
+    category_input: str = "axtree+actions"
 
     def build(self, prompt_manager: Optional[PromptManager] = None):
         builder = None
@@ -199,38 +204,16 @@ class PolicyConfig:
                 builder = prompt_manager.get_builder("category_selection")
             except Exception:
                 builder = None
-        if self.name == "category-llm":
+        if self.name == "llm_action":
             return CategoryLLMPolicy(
                 model=self.model,
                 per_page=self.per_page,
                 max_per_category=self.max_per_category,
                 prompt_builder=builder,
+                input_mode=self.category_input,
             )
-        if self.name in {"axtree_selection", "axtree-llm"}:
-            axtree_builder = None
-            if prompt_manager:
-                try:
-                    axtree_builder = prompt_manager.get_builder("axtree_selection")
-                except Exception:
-                    axtree_builder = None
-            return AXTreeSelectionPolicy(
-                model=self.model,
-                per_page=self.per_page,
-                max_per_category=self.max_per_category,
-                prompt_builder=axtree_builder,
-            )
-        if self.name == "llm_action":
-            action_builder = None
-            if prompt_manager:
-                try:
-                    action_builder = prompt_manager.get_builder("action_selection")
-                except Exception:
-                    action_builder = None
-            return LLMActionPolicy(
-                model=self.model,
-                per_page=self.per_page,
-                prompt_builder=action_builder,
-            )
+        if self.name in {"category-llm", "axtree-llm", "axtree_selection"}:
+            raise ValueError("Policy name is deprecated; use 'llm_action'.")
         return HeuristicPolicy(per_page=self.per_page)
 
     @classmethod

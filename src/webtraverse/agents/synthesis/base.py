@@ -45,7 +45,11 @@ class BasePlanSynthesizer(ABC):
             logger.warning("PlanSynthesizer llm_client missing; returning empty result.")
             return {}
         try:
-            raw = self.llm_client.chat(messages, response_format={"type": "json_object"})
+            raw = self.llm_client.chat(
+                messages,
+                response_format={"type": "json_object"},
+                caller=self.__class__.__name__,
+            )
             return _safe_json_loads(raw or "{}")
         except Exception as exc:
             logger.warning("PlanSynthesizer call failed: %s", exc)
@@ -94,7 +98,11 @@ class BaseThoughtSynthesizer(ABC):
             logger.warning("ThoughtSynthesizer llm_client missing; returning empty result.")
             return {}
         try:
-            raw = self.llm_client.chat(messages, response_format={"type": "json_object"})
+            raw = self.llm_client.chat(
+                messages,
+                response_format={"type": "json_object"},
+                caller=self.__class__.__name__,
+            )
             return _safe_json_loads(raw or "{}")
         except Exception as exc:
             logger.warning("ThoughtSynthesizer call failed: %s", exc)

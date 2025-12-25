@@ -21,6 +21,6 @@ run:
         dedup_mode: both
         concurrency: 4
       policy:
-        name: category-llm
+        name: llm_action
         model: gpt-4
         max_per_category: 10

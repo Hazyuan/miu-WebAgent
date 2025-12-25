@@ -157,6 +157,24 @@ def _pick_seeds_from_lists(nodes: List[Dict[str, Any]], edges: List[Dict[str, An
         return select_all_diverse(nodes, limit, visit_counts)
     if selector == "frontier":
         return select_frontier_diverse(nodes, edges, limit, visit_counts)
+    if selector in {"fine_new_all", "fine_grained_all"}:
+        fine_nodes = [
+            n
+            for n in nodes
+            if n.get("metadata", {}).get("origin") == "fine_grained"
+            and (iteration is None or n.get("metadata", {}).get("iteration") == iteration)
+        ]
+        fine_nodes.sort(key=lambda n: int(n.get("node_id", -1)))
+        return [
+            SeedNode(
+                source_node_id=int(n.get("node_id", -1)),
+                url=n.get("url", ""),
+                storage_state=n.get("storage_state"),
+                trace=list(n.get("trace") or []),
+                depth=int(n.get("depth", 0)),
+            )
+            for n in fine_nodes
+        ]
     if selector in {"prev_new", "new_iteration"} and iteration is not None:
         recent = [n for n in nodes if n.get("metadata", {}).get("iteration") == iteration]
         seeds = [
@@ -329,18 +347,21 @@ class IterativeRunner:
         )
         base_policy_name = base_policy_cfg.get("name")
         if not base_policy_name:
-            base_policy_name = "axtree_selection" if base_driver_cfg.get("mode") == "scriptenv" else "category-llm"
+            base_policy_name = "llm_action"
         base_policy = PolicyConfig(
             name=base_policy_name,
             model=base_policy_cfg.get("model", "gpt-4o-mini"),
             per_page=base_explore.per_page,
             max_per_category=int(base_policy_cfg.get("max_per_category", 2)),
+            category_input=base_policy_cfg.get("category_input", "axtree+actions"),
         ).build(prompt_manager=self.pm_shared)
         base_driver_conf = DriverConfig(
             mode=base_driver_cfg.get("mode", "http"),
             storage_state=base_driver_cfg.get("storage_state"),
             timeout_ms=int(base_driver_cfg.get("timeout_ms", 30000)),
             include_url_in_axtree=bool(base_driver_cfg.get("include_url_in_axtree", False)),
+            post_action_poll_ms=int(base_driver_cfg.get("post_action_poll_ms", 400)),
+            post_action_max_polls=int(base_driver_cfg.get("post_action_max_polls", 3)),
         )
         base_driver_factory = lambda: base_driver_conf.build(base_url=base_stage_url, auth_dir=Path("auth"))
         base_driver_manager = None
@@ -375,12 +396,15 @@ class IterativeRunner:
                 model=fine_policy_cfg.get("model", "gpt-4o-mini"),
                 per_page=int(fine_explore_cfg.get("per_node", fine_explore_cfg.get("per_page", 4))),
                 max_per_category=int(fine_policy_cfg.get("max_per_category", 2)),
+                category_input=fine_policy_cfg.get("category_input", "axtree+actions"),
             ).build(prompt_manager=self.pm_shared)
             fine_driver_conf = DriverConfig(
                 mode=fine_driver_cfg.get("mode", "http"),
                 storage_state=fine_driver_cfg.get("storage_state"),
                 timeout_ms=int(fine_driver_cfg.get("timeout_ms", 30000)),
                 include_url_in_axtree=bool(fine_driver_cfg.get("include_url_in_axtree", False)),
+                post_action_poll_ms=int(fine_driver_cfg.get("post_action_poll_ms", 400)),
+                post_action_max_polls=int(fine_driver_cfg.get("post_action_max_polls", 3)),
             )
             fine_driver_factory = lambda: fine_driver_conf.build(base_url=fine_stage_url, auth_dir=Path("auth"))
             fine_pool_size = int(fine_driver_cfg.get("pool_size", fine_explore_cfg.get("concurrency", 1)))
@@ -425,12 +449,34 @@ class IterativeRunner:
                 fine_stage_dir.mkdir(parents=True, exist_ok=True)
                 fine_output_path = fine_stage_dir / "outward_graph.json"
 
+            def _attach_stage_log(stage_dir: Path) -> Optional[logging.Handler]:
+                try:
+                    log_path = stage_dir / "run.log"
+                    handler = logging.FileHandler(log_path, encoding="utf-8")
+                    handler.setFormatter(logging.Formatter("[%(levelname)s] %(name)s: %(message)s"))
+                    logging.getLogger().addHandler(handler)
+                    logging.getLogger(__name__).info("Stage log file: %s", log_path)
+                    return handler
+                except Exception as exc:
+                    logger.warning("Failed to attach stage log file: %s", exc)
+                    return None
+
+            def _detach_stage_log(handler: Optional[logging.Handler]) -> None:
+                if handler is None:
+                    return
+                try:
+                    logging.getLogger().removeHandler(handler)
+                    handler.close()
+                except Exception:
+                    pass
+
             def _run_base_stage() -> bool:
                 nonlocal graph, visit_counts
                 base_limit = (len(graph.nodes) if graph else 0) + base_explore.max_nodes
                 if max_total_nodes:
                     base_limit = min(base_limit, max_total_nodes)
                 pre_base_ids = set(graph.nodes.keys()) if graph else set()
+                base_log_handler = _attach_stage_log(base_stage_dir)
                 driver = base_driver_conf.build(base_url=base_stage_url, auth_dir=Path("auth"))
                 if base_driver_manager:
                     base_driver_manager.register(driver)
@@ -452,17 +498,20 @@ class IterativeRunner:
                     fingerprint_fn=base_fp_fn,
                     stay_on_page=False,
                 )
-                if graph is None:
-                    graph = base_explorer.explore(base_stage_url)
-                else:
-                    payload = _graph_to_seed_payload(graph, max_depth=base_explore.max_depth)
-                    seed_limit = int(base_stage.get("seed_limit", base_explore.per_page * 2))
-                    selector = base_stage.get("seed_selector", "frontier_diverse")
-                    seeds = _pick_seeds_from_lists(payload["nodes"], payload["edges"], selector, seed_limit, visit_counts, iteration=iter_idx)
-                    frontier_ids = [s.source_node_id for s in seeds if s.source_node_id in graph.nodes]
-                    if not frontier_ids:
-                        frontier_ids = [n.node_id for n in graph.nodes.values() if n.depth < base_explore.max_depth]
-                    graph = base_explorer.explore_from_frontier(base_stage_url, graph, frontier_ids)
+                try:
+                    if graph is None:
+                        graph = base_explorer.explore(base_stage_url)
+                    else:
+                        payload = _graph_to_seed_payload(graph, max_depth=base_explore.max_depth)
+                        seed_limit = int(base_stage.get("seed_limit", base_explore.per_page * 2))
+                        selector = base_stage.get("seed_selector", "frontier_diverse")
+                        seeds = _pick_seeds_from_lists(payload["nodes"], payload["edges"], selector, seed_limit, visit_counts, iteration=iter_idx)
+                        frontier_ids = [s.source_node_id for s in seeds if s.source_node_id in graph.nodes]
+                        if not frontier_ids:
+                            frontier_ids = [n.node_id for n in graph.nodes.values() if n.depth < base_explore.max_depth]
+                        graph = base_explorer.explore_from_frontier(base_stage_url, graph, frontier_ids)
+                finally:
+                    _detach_stage_log(base_log_handler)
                 new_base_ids = set(graph.nodes.keys()) - pre_base_ids
                 for nid in new_base_ids:
                     node = graph.nodes.get(nid)
@@ -534,6 +583,7 @@ class IterativeRunner:
                 if fine_driver_manager and fine_driver:
                     fine_driver_manager.register(fine_driver)
                 pre_fine_ids = set(graph.nodes.keys())
+                fine_log_handler = _attach_stage_log(fine_stage_dir)
                 fine_explorer = FineGrainedExplorer(
                     driver=fine_driver,
                     policy=fine_policy,
@@ -547,8 +597,11 @@ class IterativeRunner:
                     fingerprint_fn=fine_fp_fn,
                     stay_on_page=fine_stay_on_page,
                 )
-                graph = fine_explorer.explore_from_seeds(fine_stage_url, seeds, str(base_output_path), base_graph=graph)
-                graph.save(fine_output_path)
+                try:
+                    graph = fine_explorer.explore_from_seeds(fine_stage_url, seeds, str(base_output_path), base_graph=graph)
+                    graph.save(fine_output_path)
+                finally:
+                    _detach_stage_log(fine_log_handler)
                 try:
                     summary = collect_usage(getattr(fine_policy, "model", ""), [fine_policy])
                     (fine_stage_dir / "usage.json").write_text(json.dumps(summary.to_dict(), indent=2), encoding="utf-8")
