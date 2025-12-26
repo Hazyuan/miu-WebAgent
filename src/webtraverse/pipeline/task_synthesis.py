@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib
 import json
 import logging
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -11,6 +12,7 @@ from ..agents.synthesis import CompositePlanSynthesizer, CompositeThoughtSynthes
 from ..prompts import PromptManager
 from ..io.task_synthesis_loader import load_graph, load_node_library, sample_composite_paths, iter_atomic_edges
 from ..llm.usage import collect_usage
+from ..llm.client import LLMClient
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +116,300 @@ def _action_to_string(action: Dict[str, Any]) -> str:
     return action_desc or "click [target]"
 
 
+_PUA_RE = re.compile(r"[\uE000-\uF8FF]")
+_ESCAPED_UNICODE_RE = re.compile(r"\\u[0-9a-fA-F]{4}")
+_ACTION_LIKE_RE = re.compile(r"^(click|type|hover|press|scroll|goto|go_back|go_forward|stop)\s*\[", re.IGNORECASE)
+_ACTION_WRAP_RE = re.compile(r"```(.*?)```", re.DOTALL)
+_TYPE_STR_RE = re.compile(r"^type\\s*\\[(.*?)\\]\\s*\\[(.*?)\\](?:\\s*\\[(.*?)\\])?\\s*$", re.IGNORECASE)
+_ACTION_STR_RE = re.compile(r"^(click|hover|press|scroll|goto|stop)\\s*\\[(.*?)\\]\\s*$", re.IGNORECASE)
+_OBS_LINE_RE = re.compile(r"^\\[(\\d+)\\]\\s+([A-Za-z]+)\\s+")
+
+
+def _clean_action_desc(text: str) -> str:
+    cleaned = _ESCAPED_UNICODE_RE.sub("", text or "")
+    cleaned = _PUA_RE.sub("", cleaned)
+    cleaned = " ".join(cleaned.split())
+    return cleaned
+
+
+def _normalize_plan_text(text: str) -> str:
+    cleaned = _ESCAPED_UNICODE_RE.sub("", text or "")
+    cleaned = _PUA_RE.sub("", cleaned)
+    cleaned = " ".join(cleaned.split())
+    return cleaned
+
+
+def _is_low_quality_plan(text: str) -> bool:
+    if not text:
+        return True
+    if _ACTION_LIKE_RE.match(text):
+        return True
+    if text.lower() in {"click", "type", "hover", "press", "scroll", "goto", "go_back", "go_forward", "stop"}:
+        return True
+    if not re.search(r"[A-Za-z]", text):
+        return True
+    return False
+
+
+def _pick_plan_text(text: Optional[str], fallback: str) -> str:
+    cleaned = _normalize_plan_text(text or "")
+    if _is_low_quality_plan(cleaned):
+        return _normalize_plan_text(fallback or "")
+    return cleaned
+
+
+def _fallback_task_from_trace(trace_summary: str, final_hint: str) -> str:
+    hint = _normalize_plan_text(final_hint or "")
+    if hint:
+        return f"Reach the target state: {hint}"
+    trace = _normalize_plan_text(trace_summary.replace("\n", " ") if trace_summary else "")
+    if trace:
+        return "Follow the navigation trace to reach the final page"
+    return "Complete the task"
+
+
+def _extract_numeric_id(text: str) -> Optional[str]:
+    m = re.search(r"\\[(\\d+)\\]", text or "")
+    return m.group(1) if m else None
+
+
+def _action_id_in_obs(obs: str, ax_id: Optional[str]) -> bool:
+    if not obs or not ax_id:
+        return False
+    return f"[{ax_id}]" in obs
+
+
+def _needs_action_repair(action: Dict[str, Any], obs: str) -> bool:
+    action_type = (action.get("action_type") or action.get("type") or "").lower()
+    if action_type not in {"click", "type", "hover"}:
+        return False
+    ax_id = action.get("ax_id_parent") or action.get("ax_id") or _extract_numeric_id(
+        action.get("action_template_parent") or action.get("action_template") or ""
+    )
+    if not ax_id or not str(ax_id).isdigit():
+        return True
+    return not _action_id_in_obs(obs, str(ax_id))
+
+
+def _parse_action_string(action_str: str) -> Optional[Dict[str, Any]]:
+    text = (action_str or "").strip()
+    if not text:
+        return None
+    lower = text.lower()
+    if lower in {"go_back", "go_forward"}:
+        return {"action_type": lower, "action_template": lower}
+    if lower.startswith("scroll"):
+        m = _ACTION_STR_RE.match(text)
+        if not m:
+            return None
+        return {"action_type": "scroll", "action_template": text, "direction": m.group(2)}
+    if lower.startswith("type"):
+        m = _TYPE_STR_RE.match(text)
+        if not m:
+            return None
+        ax_id = m.group(1).strip()
+        content = m.group(2).strip()
+        press = m.group(3).strip() if m.group(3) else "1"
+        return {
+            "action_type": "type",
+            "action_template": text,
+            "ax_id": ax_id,
+            "text_hint": content,
+            "press_enter_after": press,
+        }
+    m = _ACTION_STR_RE.match(text)
+    if m:
+        action_type = m.group(1).lower()
+        target = m.group(2).strip()
+        payload = {"action_type": action_type, "action_template": text}
+        if action_type in {"click", "hover"}:
+            payload["ax_id"] = target
+        if action_type == "goto":
+            payload["target_url"] = target
+        if action_type == "stop":
+            payload["answer"] = target
+        if action_type == "press":
+            payload["key_comb"] = target
+        return payload
+    return None
+
+
+def _fallback_action_from_obs(obs: str, prefer_type: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    if not obs:
+        return None
+    candidates = {
+        "click": [],
+        "type": [],
+    }
+    for line in obs.splitlines():
+        normalized = line.replace("\\t", "\t")
+        m = _OBS_LINE_RE.match(normalized.strip())
+        if not m:
+            continue
+        ax_id, role = m.group(1), m.group(2).lower()
+        if role in {"textbox", "searchbox"}:
+            candidates["type"].append(ax_id)
+        if role in {"link", "button", "menuitem", "tab"}:
+            candidates["click"].append(ax_id)
+    if prefer_type == "type" and candidates["type"]:
+        ax_id = candidates["type"][0]
+        return {
+            "action_type": "type",
+            "action_template": f"type [{ax_id}] [text] [1]",
+            "ax_id": ax_id,
+            "text_hint": "text",
+            "press_enter_after": "1",
+        }
+    if candidates["click"]:
+        ax_id = candidates["click"][0]
+        return {"action_type": "click", "action_template": f"click [{ax_id}]", "ax_id": ax_id}
+    if candidates["type"]:
+        ax_id = candidates["type"][0]
+        return {
+            "action_type": "type",
+            "action_template": f"type [{ax_id}] [text] [1]",
+            "ax_id": ax_id,
+            "text_hint": "text",
+            "press_enter_after": "1",
+        }
+    return None
+
+
+def _repair_action_with_llm(
+    obs: str,
+    url: str,
+    action_str: str,
+    model: str,
+    llm_client: Optional[LLMClient] = None,
+) -> Optional[str]:
+    if not model:
+        return None
+    client = llm_client or LLMClient(model=model)
+    system = (
+        "You are a strict action verifier. Decide if the proposed action is valid for the observation. "
+        "Return JSON only: {\"valid\": true} if valid. If invalid, return "
+        "{\"valid\": false, \"repair\": \"the next action I will perform is ```<action>```\"} "
+        "where <action> is a SINGLE valid action using numeric element ids from the observation."
+    )
+    user = f"URL:\\n{url}\\n\\nOBSERVATION:\\n{obs}\\n\\nPROPOSED ACTION:\\n{action_str}\\n"
+    raw = client.chat(
+        [
+            {"role": "system", "content": [{"type": "text", "text": system}]},
+            {"role": "user", "content": [{"type": "text", "text": user}]},
+        ],
+        response_format={"type": "json_object"},
+        caller="ActionRepair",
+    )
+    try:
+        payload = json.loads(raw or "{}")
+    except Exception:
+        return None
+    if payload.get("valid") is True:
+        return None
+    repair = payload.get("repair") or ""
+    match = _ACTION_WRAP_RE.search(repair)
+    if match:
+        return match.group(1).strip()
+    return None
+
+
+def _maybe_repair_action(
+    action: Dict[str, Any],
+    obs: str,
+    url: str,
+    model: str,
+    llm_client: Optional[LLMClient] = None,
+    max_attempts: int = 2,
+    allow_fallback: bool = True,
+) -> Dict[str, Any]:
+    if not _needs_action_repair(action, obs):
+        return action
+    proposed = _action_to_string(action)
+    updated = dict(action)
+    attempts = max(1, int(max_attempts))
+    for _ in range(attempts):
+        repaired = _repair_action_with_llm(obs, url, proposed, model, llm_client=llm_client)
+        if not repaired:
+            continue
+        parsed = _parse_action_string(repaired)
+        if not parsed:
+            continue
+        updated["action_template_parent"] = repaired
+        updated["action_template"] = repaired
+        updated["action_type"] = parsed.get("action_type")
+        if "ax_id" in parsed:
+            updated["ax_id_parent"] = parsed.get("ax_id")
+            updated["ax_id"] = parsed.get("ax_id")
+        if parsed.get("action_type") == "type":
+            updated["text_hint"] = parsed.get("text_hint", "")
+            updated["press_enter_after"] = parsed.get("press_enter_after", "1")
+        if parsed.get("action_type") == "goto":
+            updated["target_url"] = parsed.get("target_url")
+        else:
+            updated["target_url"] = None
+        updated["action_desc_parent"] = ""
+        updated["action_desc"] = ""
+        if not _needs_action_repair(updated, obs):
+            return updated
+    if allow_fallback:
+        prefer_type = (action.get("action_type") or "").lower()
+        fallback = _fallback_action_from_obs(obs, prefer_type=prefer_type)
+        if fallback:
+            updated["action_template_parent"] = fallback.get("action_template")
+            updated["action_template"] = fallback.get("action_template")
+            updated["action_type"] = fallback.get("action_type")
+            if "ax_id" in fallback:
+                updated["ax_id_parent"] = fallback.get("ax_id")
+                updated["ax_id"] = fallback.get("ax_id")
+            if fallback.get("action_type") == "type":
+                updated["text_hint"] = fallback.get("text_hint", "text")
+                updated["press_enter_after"] = fallback.get("press_enter_after", "1")
+            updated["target_url"] = None
+            updated["action_desc_parent"] = ""
+            updated["action_desc"] = ""
+    return updated
+
+
+def _ensure_plan_intent(global_plan: str, persona: Optional[str], task: Optional[str]) -> str:
+    plan = _normalize_plan_text(global_plan or "")
+    persona_clean = _normalize_plan_text(persona or "")
+    task_clean = _normalize_plan_text(task or "")
+    if not persona_clean or not task_clean:
+        return plan or task_clean or persona_clean
+    if persona_clean.lower() in plan.lower() and task_clean.lower() in plan.lower():
+        return plan
+    prefix = f"As a {persona_clean}, the user intends to {task_clean}."
+    if plan:
+        return f"{prefix} {plan}"
+    return prefix
+
+
+def _derive_objective(action: Dict[str, Any], parent, child) -> str:
+    action_type = (action.get("action_type") or action.get("type") or "").lower()
+    desc_raw = action.get("action_desc_parent") or action.get("action_desc") or ""
+    desc = _clean_action_desc(desc_raw)
+    target_url = action.get("target_url") or ""
+    ax_id = action.get("ax_id_parent") or action.get("ax_id") or ""
+    if action_type == "type":
+        if desc:
+            return f"Enter input into \"{desc}\""
+        return "Enter input into the field"
+    if action_type == "click":
+        if desc and target_url:
+            return f"Open the \"{desc}\" page"
+        if desc:
+            return f"Click \"{desc}\""
+    if target_url:
+        return f"Navigate to {target_url}"
+    if desc:
+        return f"Perform action on \"{desc}\""
+    if ax_id:
+        return f"Interact with element {ax_id}"
+    if child and getattr(child, "url", ""):
+        return f"Reach {child.url}"
+    return "Execute the next action"
+
+
 def _render_sft_prompt(
     template: str,
     plan: Dict[str, Any],
@@ -198,6 +494,23 @@ class TaskSynthesisRunner:
         prompt_manager = _build_prompt_manager(prompts_cfg, self.pm_shared)
         plan_agent = None
         thought_agent = None
+        repair_model = agent_cfg.get("repair_model") or agent_cfg.get("model") or ""
+        action_repair_enabled = bool(agent_cfg.get("action_repair", True))
+        action_repair_max_attempts = int(agent_cfg.get("action_repair_max_attempts", 2))
+        action_repair_drop_invalid = bool(agent_cfg.get("action_repair_drop_invalid", True))
+        action_repair_fallback = bool(agent_cfg.get("action_repair_fallback", True))
+        if agent_cfg.get("dry_run"):
+            repair_model = ""
+            action_repair_enabled = False
+        repair_client: Optional[LLMClient] = None
+
+        def _get_repair_client() -> Optional[LLMClient]:
+            nonlocal repair_client
+            if not action_repair_enabled or not repair_model:
+                return None
+            if repair_client is None:
+                repair_client = LLMClient(model=repair_model)
+            return repair_client
         if mode != "atomic":
             plan_cls = self.stage_cfg.get("plan_agent") or "webtraverse.agents.synthesis.planning.CompositePlanSynthesizer"
             thought_cls = self.stage_cfg.get("thought_agent") or "webtraverse.agents.synthesis.planning.CompositeThoughtSynthesizer"
@@ -219,7 +532,8 @@ class TaskSynthesisRunner:
         if not nodes:
             logger.warning("TaskSynthesisRunner: node library empty at %s", self.node_dir)
             return
-        stage_dir = self.run_root / "task_synthesis"
+        stage_name = self.stage_cfg.get("name") or "task_synthesis"
+        stage_dir = self.run_root / stage_name
         vibe = _load_vibe(agent_cfg.get("vibe_config"), agent_cfg.get("domain") or "")
         usage_state = {
             "plan_agent": _usage_snapshot(plan_agent),
@@ -237,29 +551,54 @@ class TaskSynthesisRunner:
         if mode == "atomic":
             edge_limit = sampler_cfg.get("edge_limit")
             for idx, payload in enumerate(iter_atomic_edges(nodes, graph["edges"], limit=edge_limit)):
-                obs = payload["child"].ax_tree_text or payload["child"].html[:2000]
-                action_desc = (
-                    payload["action"].get("action_desc_parent")
-                    or payload["action"].get("action_desc")
-                    or payload["action"].get("action_template_parent")
-                    or payload["action"].get("action_template")
-                    or payload["action"].get("action_type")
+                parent = payload["parent"]
+                child = payload["child"]
+                obs = parent.ax_tree_text or parent.html[:2000]
+                repaired_action = _maybe_repair_action(
+                    payload["action"] or {},
+                    obs,
+                    parent.url,
+                    repair_model,
+                    llm_client=_get_repair_client(),
+                    max_attempts=action_repair_max_attempts,
+                    allow_fallback=action_repair_fallback,
                 )
+                if repaired_action.get("action_template_parent") != payload["action"].get("action_template_parent"):
+                    logger.info(
+                        "Atomic action repaired (edge=%s): %s -> %s",
+                        idx,
+                        payload["action"].get("action_template_parent"),
+                        repaired_action.get("action_template_parent"),
+                    )
+                if action_repair_enabled and action_repair_drop_invalid and _needs_action_repair(repaired_action, obs):
+                    logger.warning(
+                        "Atomic action invalid after repair (edge=%s); dropping sample.",
+                        idx,
+                    )
+                    continue
+                action_desc = (
+                    repaired_action.get("action_desc_parent")
+                    or repaired_action.get("action_desc")
+                    or repaired_action.get("action_template_parent")
+                    or repaired_action.get("action_template")
+                    or repaired_action.get("action_type")
+                )
+                objective = _derive_objective(repaired_action, parent, child)
                 meta = {
-                    "objective": action_desc or "",
-                    "url": payload["child"].url,
+                    "objective": objective,
+                    "url": parent.url,
                     "previous_action": (
-                        payload["parent"].metadata.get("action_template_parent")
-                        if hasattr(payload["parent"], "metadata")
+                        parent.metadata.get("action_template_parent")
+                        if hasattr(parent, "metadata")
                         else ""
                     )
-                    or (payload["parent"].metadata.get("action_template") if hasattr(payload["parent"], "metadata") else ""),
+                    or (parent.metadata.get("action_template") if hasattr(parent, "metadata") else ""),
                     "vibe": vibe,
                     "domain": agent_cfg.get("domain"),
                     "provenance": {"edge_index": idx},
                 }
                 history = []
-                atomic_result = atomic_agent.run(obs=obs, action=payload["action"], history=history, metadata=meta)
+                atomic_result = atomic_agent.run(obs=obs, action=repaired_action, history=history, metadata=meta)
                 if atomic_agent:
                     current = _usage_snapshot(atomic_agent)
                     delta = _usage_delta(usage_state["atomic_agent"], current)
@@ -273,11 +612,14 @@ class TaskSynthesisRunner:
                             delta["estimated_cost"],
                         )
                         usage_state["atomic_agent"] = current
+                task_text = _pick_plan_text(atomic_result.get("task"), objective)
+                global_plan_text = _pick_plan_text(atomic_result.get("global_plan"), task_text)
+                current_step_text = _pick_plan_text(atomic_result.get("current_plan_step"), objective)
                 plan_id = f"atomic-{idx}"
                 plan_ctx = {
-                    "task": atomic_result.get("task"),
+                    "task": task_text,
                     "persona": atomic_result.get("persona"),
-                    "global_plan": atomic_result.get("global_plan") or action_desc or atomic_result.get("task") or "",
+                    "global_plan": global_plan_text,
                     "is_success": atomic_result.get("is_success"),
                     "provenance": {"edge_index": idx},
                 }
@@ -288,28 +630,28 @@ class TaskSynthesisRunner:
                     "persona": plan_ctx.get("persona"),
                     "global_plan": plan_ctx.get("global_plan") or "",
                     "is_success": plan_ctx.get("is_success"),
-                    "node_ids": [payload["parent"].node_id, payload["child"].node_id],
+                    "node_ids": [parent.node_id, child.node_id],
                     "provenance": plan_ctx.get("provenance") or {},
                 }
-                action_gt = payload["action"] or {}
+                action_gt = repaired_action or {}
                 step_row = {
                     "plan_id": plan_id,
                     "step_index": 0,
-                    "current_plan_step": atomic_result.get("current_plan_step", ""),
+                    "current_plan_step": current_step_text,
                     "observation_summary": atomic_result.get("observation_summary", ""),
                     "thought": atomic_result.get("thought", ""),
                     "low_level_instruction": atomic_result.get("low_level_instruction", ""),
                     "action": action_gt,
                     "previous_action": (
-                        payload["parent"].metadata.get("action_template_parent")
-                        or payload["parent"].metadata.get("action_desc_parent")
-                        or payload["parent"].metadata.get("action_template")
-                        or payload["parent"].metadata.get("action_desc")
+                        parent.metadata.get("action_template_parent")
+                        or parent.metadata.get("action_desc_parent")
+                        or parent.metadata.get("action_template")
+                        or parent.metadata.get("action_desc")
                         or ""
                     ),
                     "observation": obs,
-                    "url": payload["child"].url,
-                    "node_ids": {"parent": payload["parent"].node_id, "child": payload["child"].node_id},
+                    "url": parent.url,
+                    "node_ids": {"parent": parent.node_id, "child": child.node_id},
                 }
                 step_rows.append(step_row)
                 plan_rows.append(plan_row)
@@ -336,6 +678,17 @@ class TaskSynthesisRunner:
                     "final_hint": path_payload.get("final_hint", ""),
                 }
                 plan_ctx = plan_agent.run(trace_summary=path_payload["trace_summary"], metadata=meta)
+                fallback_task = _fallback_task_from_trace(
+                    path_payload.get("trace_summary", ""),
+                    path_payload.get("final_hint", ""),
+                )
+                plan_ctx["task"] = _pick_plan_text(plan_ctx.get("task"), fallback_task)
+                plan_ctx["global_plan"] = _pick_plan_text(plan_ctx.get("global_plan"), plan_ctx["task"])
+                plan_ctx["global_plan"] = _ensure_plan_intent(
+                    plan_ctx.get("global_plan") or "",
+                    plan_ctx.get("persona"),
+                    plan_ctx.get("task"),
+                )
                 if plan_agent:
                     current = _usage_snapshot(plan_agent)
                     delta = _usage_delta(usage_state["plan_agent"], current)
@@ -366,6 +719,12 @@ class TaskSynthesisRunner:
                     parent = path_payload["nodes"][step_idx - 1]
                     child = path_payload["nodes"][step_idx]
                     action = {
+                        "action_template_parent": child.metadata.get("action_template_parent")
+                        or child.metadata.get("action_template")
+                        or child.metadata.get("action_desc_parent")
+                        or child.metadata.get("action_desc")
+                        or child.metadata.get("action_type"),
+                        "action_desc_parent": child.metadata.get("action_desc_parent") or child.metadata.get("action_desc"),
                         "action_template": child.metadata.get("action_template_parent")
                         or child.metadata.get("action_template")
                         or child.metadata.get("action_desc_parent")
@@ -375,9 +734,35 @@ class TaskSynthesisRunner:
                         "action_type": child.metadata.get("action_type"),
                         "selector": child.metadata.get("selector"),
                         "target_url": child.metadata.get("target_url"),
+                        "ax_id_parent": child.metadata.get("ax_id_parent") or child.metadata.get("ax_id"),
                         "ax_id": child.metadata.get("ax_id_parent") or child.metadata.get("ax_id"),
                     }
-                    obs = child.ax_tree_text or child.html[:2000]
+                    obs = parent.ax_tree_text or parent.html[:2000]
+                    repaired_action = _maybe_repair_action(
+                        action,
+                        obs,
+                        parent.url,
+                        repair_model,
+                        llm_client=_get_repair_client(),
+                        max_attempts=action_repair_max_attempts,
+                        allow_fallback=action_repair_fallback,
+                    )
+                    if repaired_action.get("action_template_parent") != action.get("action_template_parent"):
+                        logger.info(
+                            "Composite action repaired (traj=%s step=%s): %s -> %s",
+                            traj_idx,
+                            step_idx - 1,
+                            action.get("action_template_parent"),
+                            repaired_action.get("action_template_parent"),
+                        )
+                    if action_repair_enabled and action_repair_drop_invalid and _needs_action_repair(repaired_action, obs):
+                        logger.warning(
+                            "Composite action invalid after repair (traj=%s step=%s); dropping step.",
+                            traj_idx,
+                            step_idx - 1,
+                        )
+                        continue
+                    action = repaired_action
                     actor = thought_agent.run(plan_ctx, obs, action, history=history)
                     if thought_agent:
                         current = _usage_snapshot(thought_agent)
@@ -394,17 +779,19 @@ class TaskSynthesisRunner:
                             )
                             usage_state["thought_agent"] = current
                     action_str = _action_to_string(action)
+                    step_fallback = _derive_objective(action, parent, child)
+                    current_step = _pick_plan_text(actor.get("current_plan_step", ""), step_fallback)
                     row = {
                         "plan_id": plan_id,
                         "step_index": step_idx - 1,
-                        "current_plan_step": actor.get("current_plan_step", ""),
+                        "current_plan_step": current_step,
                         "observation_summary": actor.get("observation_summary", ""),
                         "thought": actor.get("thought", ""),
                         "low_level_instruction": actor.get("low_level_instruction", ""),
                         "action": action,
                         "previous_action": _action_to_string(history[-1].get("action") or {}) if history else "",
                         "observation": obs,
-                        "url": child.url,
+                        "url": parent.url,
                         "node_ids": {"parent": parent.node_id, "child": child.node_id},
                     }
                     step_rows.append(row)

@@ -119,6 +119,7 @@ def main() -> None:
         fine_explore_cfg.get("stay_on_page", False)
     )
     dedup_mode = fine_explore_cfg.get("dedup_mode", "axtree")
+    concurrency = int(fine_explore_cfg.get("concurrency", 1))
 
     policy = PolicyConfig(
         name=fine_policy_cfg.get("name", "llm_action"),
@@ -140,6 +141,7 @@ def main() -> None:
         post_action_max_polls=int(driver_cfg.get("post_action_max_polls", 3)),
     )
     driver = driver_conf.build(base_url=base_url, auth_dir=Path("auth"))
+    driver_factory = lambda: driver_conf.build(base_url=base_url, auth_dir=Path("auth"))
 
     deduper = Deduper(dedup_mode=dedup_mode)
     fingerprint_fn = resolve_fingerprint(dedup_mode)
@@ -157,6 +159,8 @@ def main() -> None:
         prompt_log_path=stage_dir / "prompts.jsonl",
         fingerprint_fn=fingerprint_fn,
         stay_on_page=stay_on_page,
+        concurrency=concurrency,
+        driver_factory=driver_factory,
     )
     graph = explorer.explore_from_seeds(base_url, seeds, str(stage_dir / "seed_graph.json"), base_graph=graph)
     graph_path = stage_dir / "outward_graph.json"

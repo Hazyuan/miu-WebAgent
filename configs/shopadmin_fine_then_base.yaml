@@ -10,8 +10,8 @@ run:
   driver:
     mode: scriptenv
     storage_state: null
-    timeout_ms: 10000
-    pool_size: 4
+    timeout_ms: 30000
+    pool_size: 8
     warmup_pool: true
 
   prompts:
@@ -25,7 +25,7 @@ run:
   stages:
     # 1) Fine-grained first: expand in-page AXTree states
     - name: fine_grained
-      seed_selector: prev_new
+      seed_selector: prev_base_new
       seed_limit: 64
       explore:
         max_depth: 1
@@ -33,6 +33,7 @@ run:
         per_node: 10
         dedup_mode: axtree
         stay_on_page: true
+        concurrency: 4
       policy:
         name: llm_action
         model: gpt-4o-mini
@@ -48,7 +49,7 @@ run:
         max_nodes: 20
         per_page: 10
         dedup_mode: both
-        concurrency: 2
+        concurrency: 8
       policy:
         name: llm_action
         model: gpt-4o-mini

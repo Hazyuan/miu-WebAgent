@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>JSONL Viewer</title>
+    <style>
+      :root {
+        --bg: #0f172a;
+        --panel: #111827;
+        --muted: #6b7280;
+        --text: #e5e7eb;
+        --accent: #22c55e;
+        --border: #1f2937;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+        color: var(--text);
+        background: var(--bg);
+      }
+      header {
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--border);
+        background: var(--panel);
+        position: sticky;
+        top: 0;
+        z-index: 2;
+      }
+      .row {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .row > * { margin: 4px 0; }
+      input[type="file"] {
+        color: var(--text);
+      }
+      input[type="text"], input[type="number"] {
+        background: #0b1220;
+        border: 1px solid var(--border);
+        color: var(--text);
+        padding: 6px 8px;
+        border-radius: 6px;
+        min-width: 200px;
+      }
+      button {
+        background: #0b1220;
+        color: var(--text);
+        border: 1px solid var(--border);
+        padding: 6px 10px;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      button:hover { border-color: var(--accent); }
+      .muted { color: var(--muted); }
+      .container {
+        display: grid;
+        grid-template-columns: 320px 1fr;
+        height: calc(100vh - 64px);
+      }
+      aside {
+        border-right: 1px solid var(--border);
+        overflow: auto;
+        background: #0b1220;
+      }
+      main {
+        overflow: auto;
+        padding: 16px;
+      }
+      .item {
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--border);
+        cursor: pointer;
+      }
+      .item:hover { background: #111827; }
+      .item.active { background: #1f2937; border-left: 3px solid var(--accent); }
+      .item small { display: block; color: var(--muted); }
+      pre {
+        background: #0b1220;
+        padding: 12px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .kvs {
+        display: grid;
+        grid-template-columns: 160px 1fr;
+        gap: 6px 12px;
+        margin-bottom: 12px;
+      }
+      .kvs div { padding: 2px 0; }
+      .tag {
+        display: inline-block;
+        padding: 2px 6px;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      @media (max-width: 900px) {
+        .container { grid-template-columns: 1fr; height: auto; }
+        aside { max-height: 35vh; }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="row">
+        <strong>JSONL Viewer</strong>
+        <input id="fileInput" type="file" accept=".jsonl,.txt,application/json" />
+        <input id="searchInput" type="text" placeholder="search text..." />
+        <input id="keyInput" type="text" placeholder="focus key (optional)" />
+        <label class="muted">max rows</label>
+        <input id="maxRowsInput" type="number" min="1" value="1000" />
+        <button id="reloadBtn">reload</button>
+        <span id="status" class="muted"></span>
+      </div>
+    </header>
+
+    <div class="container">
+      <aside id="list"></aside>
+      <main>
+        <div id="detail">
+          <div class="tag">no file loaded</div>
+        </div>
+      </main>
+    </div>
+
+    <script>
+      const fileInput = document.getElementById("fileInput");
+      const searchInput = document.getElementById("searchInput");
+      const keyInput = document.getElementById("keyInput");
+      const maxRowsInput = document.getElementById("maxRowsInput");
+      const reloadBtn = document.getElementById("reloadBtn");
+      const listEl = document.getElementById("list");
+      const detailEl = document.getElementById("detail");
+      const statusEl = document.getElementById("status");
+
+      let rawLines = [];
+      let parsed = [];
+      let filtered = [];
+
+      function safeParse(line) {
+        try { return JSON.parse(line); } catch (e) { return { _parse_error: String(e), _raw: line }; }
+      }
+
+      function unescapeNewlines(text) {
+        return String(text).replace(/\\r\\n/g, "\n").replace(/\\n/g, "\n");
+      }
+
+      function stringify(obj) {
+        try { return JSON.stringify(obj, null, 2); } catch { return String(obj); }
+      }
+
+      function renderText(value) {
+        if (typeof value === "string") return unescapeNewlines(value);
+        return unescapeNewlines(stringify(value));
+      }
+
+      function brief(obj) {
+        if (!obj || typeof obj !== "object") return String(obj);
+        if (obj.message) return String(obj.message);
+        if (obj.task) return String(obj.task);
+        if (obj.plan_id) return String(obj.plan_id);
+        if (obj.id) return String(obj.id);
+        if (obj.url) return String(obj.url);
+        return Object.keys(obj).slice(0, 3).join(", ");
+      }
+
+      function applyFilters() {
+        const query = searchInput.value.trim().toLowerCase();
+        const focusKey = keyInput.value.trim();
+        const maxRows = Math.max(1, Number(maxRowsInput.value || 1000));
+        filtered = parsed.filter((item) => {
+          if (!query) return true;
+          const text = stringify(item).toLowerCase();
+          return text.includes(query);
+        });
+        renderList(filtered.slice(0, maxRows), focusKey);
+        statusEl.textContent = `rows: ${parsed.length}  shown: ${Math.min(filtered.length, maxRows)}`;
+      }
+
+      function renderList(items, focusKey) {
+        listEl.innerHTML = "";
+        items.forEach((item, idx) => {
+          const div = document.createElement("div");
+          div.className = "item";
+          div.dataset.index = idx;
+          const lineNo = document.createElement("small");
+          lineNo.textContent = `#${idx}`;
+          const title = document.createElement("div");
+          title.textContent = brief(item);
+          div.appendChild(title);
+          div.appendChild(lineNo);
+          div.onclick = () => showDetail(item, div, focusKey);
+          listEl.appendChild(div);
+        });
+        if (items.length > 0) {
+          showDetail(items[0], listEl.firstChild, focusKey);
+        } else {
+          detailEl.innerHTML = "<div class='tag'>no matching rows</div>";
+        }
+      }
+
+      function showDetail(item, activeEl, focusKey) {
+        Array.from(document.querySelectorAll(".item")).forEach((el) => el.classList.remove("active"));
+        if (activeEl) activeEl.classList.add("active");
+
+        let focusValue = "";
+        if (focusKey && item && typeof item === "object") {
+          focusValue = item[focusKey];
+        }
+
+        const kvs = document.createElement("div");
+        kvs.className = "kvs";
+        if (item && typeof item === "object") {
+          Object.keys(item).slice(0, 10).forEach((k) => {
+            const kEl = document.createElement("div");
+            kEl.textContent = k;
+            const vEl = document.createElement("div");
+            const raw = typeof item[k] === "string" ? item[k] : stringify(item[k]);
+            vEl.textContent = unescapeNewlines(raw).slice(0, 160);
+            kvs.appendChild(kEl);
+            kvs.appendChild(vEl);
+          });
+        }
+
+        const pre = document.createElement("pre");
+        pre.textContent = renderText(item);
+
+        detailEl.innerHTML = "";
+        detailEl.appendChild(kvs);
+        if (focusKey) {
+          const focusPre = document.createElement("pre");
+          focusPre.textContent = focusValue ? renderText(focusValue) : `(key not found: ${focusKey})`;
+          detailEl.appendChild(focusPre);
+        }
+        detailEl.appendChild(pre);
+      }
+
+      function loadFile(file) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const text = reader.result || "";
+          rawLines = String(text).split(/\r?\n/).filter((l) => l.trim().length > 0);
+          parsed = rawLines.map(safeParse);
+          applyFilters();
+        };
+        reader.readAsText(file);
+      }
+
+      fileInput.addEventListener("change", (e) => {
+        const file = e.target.files[0];
+        if (file) loadFile(file);
+      });
+      searchInput.addEventListener("input", applyFilters);
+      keyInput.addEventListener("input", applyFilters);
+      maxRowsInput.addEventListener("change", applyFilters);
+      reloadBtn.addEventListener("click", () => {
+        const file = fileInput.files[0];
+        if (file) loadFile(file);
+      });
+    </script>
+  </body>
+</html>

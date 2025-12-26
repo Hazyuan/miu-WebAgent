@@ -1,0 +1,55 @@
+run:
+  run_id: null
+  run_id_prefix: shopadmin_fine_then_base_large
+  base_url: "http://52.15.66.76:7780/admin"
+  output_root: outputs
+  iterations: 5
+  max_total_nodes: 500
+  respect_stage_order: true
+
+  driver:
+    mode: scriptenv
+    storage_state: null
+    timeout_ms: 30000
+    pool_size: 6
+    warmup_pool: true
+
+  prompts:
+    prompts_dir: src/webtraverse/prompts/templates
+    prompt_overrides: null
+    prompt_site: null
+
+  annotate:
+    enabled: false
+
+  stages:
+    - name: fine_grained
+      seed_selector: prev_base_new
+      seed_limit: 128
+      explore:
+        max_depth: 1
+        max_nodes: 80
+        per_node: 12
+        dedup_mode: axtree
+        stay_on_page: true
+        concurrency: 6
+      policy:
+        name: llm_action
+        model: gpt-4o-mini
+        max_per_category: 6
+        category_input: actions_only
+
+    - name: base
+      seed_selector: fine_new_all
+      seed_limit: 128
+      explore:
+        max_depth: 6
+        max_nodes: 80
+        per_page: 12
+        dedup_mode: both
+        concurrency: 6
+      policy:
+        name: llm_action
+        model: gpt-4o-mini
+        max_per_category: 6
+        category_input: actions_only

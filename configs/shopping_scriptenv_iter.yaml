@@ -25,7 +25,7 @@ run:
   stages:
     # Fine-grained first，先在当前页深挖 AXTree
     - name: fine_grained
-      seed_selector: prev_new
+      seed_selector: prev_base_new
       seed_limit: 64
       explore:
         max_depth: 1

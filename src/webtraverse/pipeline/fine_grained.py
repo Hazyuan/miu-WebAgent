@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import json
 import logging
+import queue
+import threading
 from collections import defaultdict, deque
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional
 from urllib.parse import urlparse
 
 from ..core import Deduper, ReplayGraph, canonicalize_url, fingerprint_axtree, fingerprint_dom
@@ -156,6 +158,8 @@ class FineGrainedExplorer(ReplayTreeExplorer):
         driver_manager: Optional[DriverManager] = None,
         fingerprint_fn=None,
         stay_on_page: bool = False,
+        concurrency: int = 1,
+        driver_factory: Optional[Callable[[], Any]] = None,
     ):
         super().__init__(
             driver=driver,
@@ -172,6 +176,8 @@ class FineGrainedExplorer(ReplayTreeExplorer):
             driver_manager=driver_manager,
             fingerprint_fn=fingerprint_fn,
             stay_on_page=stay_on_page,
+            concurrency=concurrency,
+            driver_factory=driver_factory,
         )
         self.per_node = per_node
         self.prompt_log_path = prompt_log_path
@@ -223,54 +229,57 @@ class FineGrainedExplorer(ReplayTreeExplorer):
 
         with nullcontext():
             try:
-                while frontier and len(graph.nodes) < self.max_nodes and not self._stop_event.is_set():
-                    node_id, fine_depth = frontier.popleft()
-                    node = graph.nodes[node_id]
-                    if fine_depth >= self.max_depth:
-                        continue
-                    page_obs = self._restore_node(node, self.driver)
-                    self.visit_counts[canonicalize_url(page_obs.url)] += 1
-                    self._artifact_writer.persist_node(node.node_id, node, page_obs)
-                    interactions = self._collect_interactions(node, page_obs)
-                    if len(interactions) == 0:
-                        self._dump_debug_html(node, page_obs)
-                        continue
-                    ranked = self._rank_and_sample(
-                        node,
-                        interactions,
-                        getattr(page_obs, "ax_tree_text", None),
-                        ax_nodes=getattr(page_obs, "ax_nodes", None),
-                    )
-                    self._log_prompt(node, interactions)
-                    taken = 0
-                    first_action = True
-                    for interaction in ranked:
+                if self.concurrency > 1:
+                    self._explore_parallel_fine(graph, allowed_host, list(frontier))
+                else:
+                    while frontier and len(graph.nodes) < self.max_nodes and not self._stop_event.is_set():
+                        node_id, fine_depth = frontier.popleft()
+                        node = graph.nodes[node_id]
+                        if fine_depth >= self.max_depth:
+                            continue
+                        page_obs = self._restore_node(node, self.driver)
+                        self.visit_counts[canonicalize_url(page_obs.url)] += 1
+                        self._artifact_writer.persist_node(node.node_id, node, page_obs)
+                        interactions = self._collect_interactions(node, page_obs)
+                        if len(interactions) == 0:
+                            self._dump_debug_html(node, page_obs)
+                            continue
+                        ranked = self._rank_and_sample(
+                            node,
+                            interactions,
+                            getattr(page_obs, "ax_tree_text", None),
+                            ax_nodes=getattr(page_obs, "ax_nodes", None),
+                        )
+                        self._log_prompt(node, interactions)
+                        taken = 0
+                        first_action = True
+                        for interaction in ranked:
+                            if self._stop_event.is_set():
+                                break
+                            if taken >= self.per_node:
+                                break
+                            if not first_action:
+                                try:
+                                    self._restore_node(node, self.driver)
+                                except Exception as exc:
+                                    logger.warning(
+                                        "Failed to restore node=%s before action=%s: %s",
+                                        getattr(node, "node_id", None),
+                                        getattr(interaction, "description", ""),
+                                        exc,
+                                    )
+                                    continue
+                            first_action = False
+                            child_id = self._execute_and_record(graph, node, interaction, allowed_host)
+                            if child_id is not None:
+                                frontier.append((child_id, fine_depth + 1))
+                                taken += 1
                         if self._stop_event.is_set():
                             break
-                        if taken >= self.per_node:
-                            break
-                        if not first_action:
-                            try:
-                                self._restore_node(node, self.driver)
-                            except Exception as exc:
-                                logger.warning(
-                                    "Failed to restore node=%s before action=%s: %s",
-                                    getattr(node, "node_id", None),
-                                    getattr(interaction, "description", ""),
-                                    exc,
-                                )
-                                continue
-                        first_action = False
-                        child_id = self._execute_and_record(graph, node, interaction, allowed_host)
-                        if child_id is not None:
-                            frontier.append((child_id, fine_depth + 1))
-                            taken += 1
-                    if self._stop_event.is_set():
-                        break
-                    try:
-                        self.driver.restore(node.url, node.storage_state)
-                    except Exception:
-                        pass
+                        try:
+                            self.driver.restore(node.url, node.storage_state)
+                        except Exception:
+                            pass
             except KeyboardInterrupt:
                 self._stop_event.set()
                 self._interrupted = True
@@ -292,6 +301,105 @@ class FineGrainedExplorer(ReplayTreeExplorer):
                     )
                 self._save_selection_state()
         return graph
+
+    def _explore_parallel_fine(self, graph: ReplayGraph, allowed_host: str, frontier_items: List[tuple[int, int]]) -> None:
+        frontier: queue.Queue = queue.Queue()
+        for item in frontier_items:
+            node_id, fine_depth = item
+            if node_id in graph.nodes:
+                frontier.put((node_id, fine_depth))
+        if frontier.empty():
+            return
+
+        def worker():
+            driver = self._get_driver()
+            while not self._stop_event.is_set():
+                try:
+                    node_id, fine_depth = frontier.get(timeout=0.2)
+                except queue.Empty:
+                    if self._stop_event.is_set() and frontier.empty():
+                        break
+                    continue
+                try:
+                    if self._stop_event.is_set():
+                        continue
+                    node = graph.nodes.get(node_id)
+                    if node is None or fine_depth >= self.max_depth:
+                        continue
+                    with self._state_lock:
+                        if len(graph.nodes) >= self.max_nodes:
+                            self._stop_event.set()
+                            continue
+                    page_obs = self._restore_node(node, driver)
+                    with self._state_lock:
+                        self.visit_counts[canonicalize_url(page_obs.url)] += 1
+                    self._artifact_writer.persist_node(node.node_id, node, page_obs)
+                    interactions = self._collect_interactions(node, page_obs)
+                    if len(interactions) == 0:
+                        self._dump_debug_html(node, page_obs)
+                        continue
+                    ranked = self._rank_and_sample(
+                        node,
+                        interactions,
+                        getattr(page_obs, "ax_tree_text", None),
+                        ax_nodes=getattr(page_obs, "ax_nodes", None),
+                    )
+                    self._log_prompt(node, interactions)
+                    taken = 0
+                    first_action = True
+                    for interaction in ranked:
+                        if self._stop_event.is_set():
+                            break
+                        if taken >= self.per_node:
+                            break
+                        if not first_action:
+                            try:
+                                self._restore_node(node, driver)
+                            except Exception as exc:
+                                logger.warning(
+                                    "Failed to restore node=%s before action=%s: %s",
+                                    getattr(node, "node_id", None),
+                                    getattr(interaction, "description", ""),
+                                    exc,
+                                )
+                                continue
+                        first_action = False
+                        child_id = self._execute_and_record(graph, node, interaction, allowed_host, driver=driver)
+                        if child_id is not None:
+                            frontier.put((child_id, fine_depth + 1))
+                            taken += 1
+                        with self._state_lock:
+                            if len(graph.nodes) >= self.max_nodes:
+                                self._stop_event.set()
+                                break
+                    try:
+                        driver.restore(node.url, node.storage_state)
+                    except Exception:
+                        pass
+                finally:
+                    frontier.task_done()
+
+        workers = []
+        try:
+            for _ in range(self.concurrency):
+                t = threading.Thread(target=worker, daemon=True)
+                t.start()
+                workers.append(t)
+            frontier.join()
+        except KeyboardInterrupt:
+            self._stop_event.set()
+            self._interrupted = True
+            logger.warning("Fine-grained parallel exploration interrupted; draining queue.")
+        finally:
+            self._stop_event.set()
+            while not frontier.empty():
+                try:
+                    frontier.get_nowait()
+                    frontier.task_done()
+                except queue.Empty:
+                    break
+            for t in workers:
+                t.join(timeout=1.0)
 
     def _add_seed_node(self, graph: ReplayGraph, seed: SeedNode, source_graph_path: str) -> Optional[int]:
         if seed.source_node_id in graph.nodes:
@@ -371,11 +479,10 @@ class FineGrainedExplorer(ReplayTreeExplorer):
                 return None
         next_state_id = self._fingerprint_obs(next_obs)
         if next_state_id == node.metadata.get("state_id"):
-            self.stage_stats["no_change_actions"] += 1
+            with self._state_lock:
+                self.stage_stats["no_change_actions"] += 1
             self._mark_unclickable(node.url, interaction)
             return None
-        existing_id = self.state_index.get(next_state_id)
-        url_node_id = self._assign_url_node_id(next_obs.url)
         replay_actions = list(node.metadata.get("replay_actions", []))
         replay_actions.append(
             {
@@ -387,66 +494,82 @@ class FineGrainedExplorer(ReplayTreeExplorer):
             }
         )
         replay_root_url = node.metadata.get("replay_root_url") or node.url
+        child_id = None
+        existing_id = None
+        should_skip = False
+        with self._state_lock:
+            existing_id = self.state_index.get(next_state_id)
+            url_node_id = self._assign_url_node_id(next_obs.url)
+            if existing_id is not None:
+                self._record_url_state(url_node_id, next_state_id, existing_id)
+                self._add_edge(graph, node.node_id, existing_id, spec.to_edge_label(), interaction, spec)
+                self.stage_stats["reused_edges"] += 1
+                existing_node = graph.nodes.get(existing_id)
+                if existing_node is not None:
+                    existing_node.metadata.setdefault("replay_actions", replay_actions)
+                    existing_node.metadata.setdefault("replay_root_url", replay_root_url)
+            else:
+                if self.deduper.should_skip(next_obs.url, next_state_id):
+                    should_skip = True
+                else:
+                    if len(graph.nodes) >= self.max_nodes:
+                        self._stop_event.set()
+                        return None
+                    self.deduper.mark(next_obs.url, next_state_id)
+                    child_trace = node.trace + [spec.raw_description or spec.label]
+                    child_id = graph.add_node(
+                        url=canonicalize_url(next_obs.url),
+                        dom_hash=next_state_id,
+                        depth=node.depth + 1,
+                        parent_id=node.node_id,
+                        action_from_parent=spec.to_edge_label(),
+                        storage_state=next_obs.storage_state,
+                        trace=child_trace,
+                        metadata={
+                            "selector": interaction.selector,
+                            "action_type": spec.action_type,
+                            "target_url": spec.target_url,
+                            "ax_id_parent": spec.ax_id,
+                            "action_desc_parent": interaction.description or spec.raw_description,
+                            "action_template_parent": spec.to_template(),
+                            "ax_nodes_count": len(getattr(next_obs, "ax_nodes", []) or []),
+                            "state_id": next_state_id,
+                            "url_node_id": url_node_id,
+                            "seed": False,
+                            "origin": "fine_grained",
+                            "replay_actions": replay_actions,
+                            "replay_root_url": replay_root_url,
+                            "qa": [],
+                        },
+                    )
+                    self.state_index[next_state_id] = child_id
+                    try:
+                        edge = graph.edges[-1]
+                        edge.update(
+                            {
+                                "action_text": spec.raw_description,
+                                "ax_id": spec.ax_id,
+                                "selector": interaction.selector,
+                                "target_url": spec.target_url,
+                            }
+                        )
+                        edge_key = (edge.get("from", -1), edge.get("to", -1), edge.get("action") or "")
+                        self.edge_keys.add(edge_key)
+                    except Exception:
+                        pass
+                    self._record_url_state(url_node_id, next_state_id, child_id)
+                    self.stage_stats["new_nodes"] += 1
+                    self.stage_stats["new_edges"] += 1
         if existing_id is not None:
-            self._record_url_state(url_node_id, next_state_id, existing_id)
-            self._add_edge(graph, node.node_id, existing_id, spec.to_edge_label(), interaction, spec)
-            self.stage_stats["reused_edges"] += 1
             self._mark_explored(node.url, spec)
-            existing_node = graph.nodes.get(existing_id)
-            if existing_node is not None:
-                existing_node.metadata.setdefault("replay_actions", replay_actions)
-                existing_node.metadata.setdefault("replay_root_url", replay_root_url)
             return None
-        if self.deduper.should_skip(next_obs.url, next_state_id):
+        if should_skip:
             self._mark_unclickable(node.url, interaction)
             return None
-        self.deduper.mark(next_obs.url, next_state_id)
-        child_trace = node.trace + [spec.raw_description or spec.label]
-        child_id = graph.add_node(
-            url=canonicalize_url(next_obs.url),
-            dom_hash=next_state_id,
-            depth=node.depth + 1,
-            parent_id=node.node_id,
-            action_from_parent=spec.to_edge_label(),
-            storage_state=next_obs.storage_state,
-            trace=child_trace,
-            metadata={
-                "selector": interaction.selector,
-                "action_type": spec.action_type,
-                "target_url": spec.target_url,
-                "ax_id_parent": spec.ax_id,
-                "action_desc_parent": interaction.description or spec.raw_description,
-                "action_template_parent": spec.to_template(),
-                "ax_nodes_count": len(getattr(next_obs, "ax_nodes", []) or []),
-                "state_id": next_state_id,
-                "url_node_id": url_node_id,
-                "seed": False,
-                "origin": "fine_grained",
-                "replay_actions": replay_actions,
-                "replay_root_url": replay_root_url,
-                "qa": [],
-            },
-        )
-        self.state_index[next_state_id] = child_id
-        try:
-            edge = graph.edges[-1]
-            edge.update(
-                {
-                    "action_text": spec.raw_description,
-                    "ax_id": spec.ax_id,
-                    "selector": interaction.selector,
-                    "target_url": spec.target_url,
-                }
-            )
-            edge_key = (edge.get("from", -1), edge.get("to", -1), edge.get("action") or "")
-            self.edge_keys.add(edge_key)
-        except Exception:
-            pass
-        self._record_url_state(url_node_id, next_state_id, child_id)
+        if child_id is None:
+            return None
         self._artifact_writer.persist_node(child_id, graph.nodes[child_id], next_obs)
         self._mark_explored(node.url, spec)
-        self.stage_stats["new_nodes"] += 1
-        self.stage_stats["new_edges"] += 1
         return child_id
 
     def _assign_url_node_id(self, url: str) -> int:
@@ -518,5 +641,7 @@ class FineGrainedExplorer(ReplayTreeExplorer):
             "prompt": getattr(policy, "last_prompt_messages", None),
             "response": getattr(policy, "last_raw_response", None),
         }
-        self._prompt_writer.write(json.dumps(payload, ensure_ascii=False) + "\n")
-        self._prompt_writer.flush()
+        line = json.dumps(payload, ensure_ascii=False) + "\n"
+        with self._state_lock:
+            self._prompt_writer.write(line)
+            self._prompt_writer.flush()

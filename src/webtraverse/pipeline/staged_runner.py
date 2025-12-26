@@ -189,6 +189,27 @@ def _pick_seeds_from_lists(nodes: List[Dict[str, Any]], edges: List[Dict[str, An
         ]
         if seeds:
             return seeds
+    if selector in {"prev_base_new", "prev_base"} and iteration is not None:
+        target_iter = iteration - 1
+        if target_iter >= 1:
+            recent = [
+                n
+                for n in nodes
+                if n.get("metadata", {}).get("origin") == "base"
+                and n.get("metadata", {}).get("iteration") == target_iter
+            ]
+            seeds = [
+                SeedNode(
+                    source_node_id=int(n.get("node_id", -1)),
+                    url=n.get("url", ""),
+                    storage_state=n.get("storage_state"),
+                    trace=list(n.get("trace") or []),
+                    depth=int(n.get("depth", 0)),
+                )
+                for n in recent[:limit]
+            ]
+            if seeds:
+                return seeds
     if selector == "leaf":
         out_degree = {}
         for e in edges:
@@ -594,8 +615,10 @@ class IterativeRunner:
                     node_output_dir=node_dir,
                     prompt_log_path=fine_stage_dir / "prompts.jsonl" if fine_stage_dir else None,
                     driver_manager=fine_driver_manager,
+                    driver_factory=fine_driver_factory,
                     fingerprint_fn=fine_fp_fn,
                     stay_on_page=fine_stay_on_page,
+                    concurrency=int(fine_explore_cfg.get("concurrency", 1)),
                 )
                 try:
                     graph = fine_explorer.explore_from_seeds(fine_stage_url, seeds, str(base_output_path), base_graph=graph)

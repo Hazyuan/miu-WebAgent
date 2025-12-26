@@ -252,7 +252,7 @@ class ReplayTreeExplorer:
             try:
                 root_id = self._init_root_node(graph, base_url)
                 if self.concurrency > 1:
-                    self._explore_parallel(graph, allowed_host, root_id)
+                    self._explore_parallel(graph, allowed_host, [root_id])
                 else:
                     self._explore_sequential(graph, allowed_host, root_id)
             except KeyboardInterrupt:
@@ -329,11 +329,14 @@ class ReplayTreeExplorer:
         frontier = deque([nid for nid in frontier_node_ids if nid in graph.nodes])
         with nullcontext():
             try:
-                while frontier and len(graph.nodes) < self.max_nodes and not self._stop_event.is_set():
-                    node_id = frontier.popleft()
-                    node = graph.nodes[node_id]
-                    children = self._explore_node(graph, node, allowed_host, driver=self.driver)
-                    frontier.extend(children)
+                if self.concurrency > 1:
+                    self._explore_parallel(graph, allowed_host, list(frontier))
+                else:
+                    while frontier and len(graph.nodes) < self.max_nodes and not self._stop_event.is_set():
+                        node_id = frontier.popleft()
+                        node = graph.nodes[node_id]
+                        children = self._explore_node(graph, node, allowed_host, driver=self.driver)
+                        frontier.extend(children)
             except KeyboardInterrupt:
                 self._stop_event.set()
                 self._interrupted = True
@@ -368,9 +371,13 @@ class ReplayTreeExplorer:
             self._interrupted = True
             logger.warning("Sequential exploration interrupted; partial graph will be flushed.")
 
-    def _explore_parallel(self, graph: ReplayGraph, allowed_host: str, root_id: int) -> None:
+    def _explore_parallel(self, graph: ReplayGraph, allowed_host: str, frontier_node_ids: List[int]) -> None:
         frontier: queue.Queue = queue.Queue()
-        frontier.put(root_id)
+        for node_id in frontier_node_ids:
+            if node_id in graph.nodes:
+                frontier.put(node_id)
+        if frontier.empty():
+            return
 
         def worker():
             driver = self._get_driver()

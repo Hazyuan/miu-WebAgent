@@ -25,24 +25,15 @@ Rules:
 1) Only issue an action valid for the current observation (AXTree/DOM).
 2) Only one action per reply.
 3) Wrap the action inside triple backticks, e.g., ```click [1234]```.
-4) Follow the global plan/current step; if done, use `stop`.
 
 Context:
 Task: {objective}
-Persona: {persona}
-Global plan:
-{global_plan_bullets}
-Current plan step hint: {current_plan_step_hint}
-Recent history:
-{history_bullets}
 Observation (AXTree/DOM excerpt):
 {observation}
 URL: {url}
-Open tabs: {tabs}
-Previous action: {previous_action}
 
 Required output format (only these tags, no extra text):
-<global_plan>{global_plan_bullets_inline}</global_plan>
-<current_plan_step>{current_plan_step}</current_plan_step>
-<thought>{thought}</thought>
-<action>```{action_string}```</action>
+<global_plan>...</global_plan>
+<current_plan_step>...</current_plan_step>
+<thought>...</thought>
+<action>```...```</action>

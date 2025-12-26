@@ -25,7 +25,7 @@ run:
   stages:
     # Fine-grained first to harvest in-page controls (issue lists, buttons, etc.)
     - name: fine_grained
-      seed_selector: prev_new
+      seed_selector: prev_base_new
       seed_limit: 48
       explore:
         max_depth: 2

@@ -1,0 +1,22 @@
+run:
+  run_id: shopadmin_fine_from_132640
+  output_root: outputs
+  seed_graph: outputs/shopadmin_fine_from_132640/fine_grained/outward_graph.json
+  iterations: 1
+
+  prompts:
+    prompts_dir: src/webtraverse/prompts/templates
+    prompt_overrides: null
+    prompt_site: null
+
+  stages:
+    - name: task_synthesis_composite
+      kind: task_synthesis
+      sampler:
+        mode: composite
+        traj_limit: 200
+      agent_config:
+        model: gpt-4o-mini
+        domain: shopping_admin
+        depth_range: [2, 8]
+        history_len: 3

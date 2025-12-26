@@ -142,6 +142,12 @@ def iter_atomic_edges(nodes: Dict[int, NodePayload], edges: List[Dict[str, Any]]
             "child": child,
             "edge": e,
             "action": {
+                "action_template_parent": child.metadata.get("action_template_parent")
+                or child.metadata.get("action_template")
+                or action_desc,
+                "action_desc_parent": child.metadata.get("action_desc_parent")
+                or child.metadata.get("action_desc")
+                or action_desc,
                 "action_template": child.metadata.get("action_template_parent")
                 or child.metadata.get("action_template")
                 or action_desc,
@@ -151,6 +157,7 @@ def iter_atomic_edges(nodes: Dict[int, NodePayload], edges: List[Dict[str, Any]]
                 "action_type": child.metadata.get("action_type"),
                 "selector": child.metadata.get("selector"),
                 "target_url": child.metadata.get("target_url"),
+                "ax_id_parent": child.metadata.get("ax_id_parent") or child.metadata.get("ax_id"),
                 "ax_id": child.metadata.get("ax_id_parent") or child.metadata.get("ax_id"),
             },
         }
