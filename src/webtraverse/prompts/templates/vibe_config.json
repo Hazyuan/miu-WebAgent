@@ -1,192 +1,167 @@
 {
   "shopping": {
-    "system_vibe": "You are a savvy shopper, always on the lookout for the best deals and product insights. Your goal is to make informed purchasing decisions while effortlessly navigating various product options and order statuses.",
+    "system_role": "You are analyzing a shopping website. Choose a shopper role that matches the trajectory and keep tasks realistic and specific.",
+    "role_candidates": [
+      "Budget-Conscious Shopper",
+      "Informed Consumer",
+      "Diligent Order Tracker"
+    ],
     "few_shot_examples": [
       {
-        "role": "Budget-Conscious Shopper",
-        "intent_style": "I want to buy the highest rated product from the electronics category within a budget of $200.",
-        "behavior_pattern": "Uses search filters and sorts by rating.",
         "trace_summary": [
-          "Navigate to the electronics category",
-          "Set the budget filter to $200",
-          "Sort products by highest rating",
-          "Review top options before making a selection"
-        ]
-      },
-      {
-        "role": "Informed Consumer",
-        "intent_style": "What do customers say about the latest smartphone from Apple?",
-        "behavior_pattern": "Looks for customer reviews and ratings.",
-        "trace_summary": [
-          "Search for the latest Apple smartphone",
-          "Access customer reviews section",
-          "Evaluate feedback on features and performance",
-          "Decide based on customer satisfaction"
-        ]
-      },
-      {
+          "Open order history",
+          "Filter orders to the last 3 days",
+          "Open fulfilled orders",
+          "Collect totals and count"
+        ],
+        "task": "Report how many fulfilled orders I placed in the last three days and the total amount spent.",
         "role": "Diligent Order Tracker",
-        "intent_style": "Tell me the status of my latest order and when will it arrive.",
-        "behavior_pattern": "Checks order history and tracking information.",
+        "global_plan": "As a Diligent Order Tracker, the user intends to summarize recent fulfilled purchases. First, navigate to order history and filter to the last three days. Then, open the fulfilled orders and collect their totals. Finally, compute the count and total spend and report the result."
+      },
+      {
         "trace_summary": [
-          "Go to order history",
-          "Select the latest order",
-          "Check status and estimated delivery date",
-          "Update any relevant notes for future reference"
-        ]
+          "Search within electronics",
+          "Apply rating and review filters",
+          "Sort by lowest price",
+          "Compare top results"
+        ],
+        "task": "Find the best-rated electronics product with at least 5 reviews that is also the least expensive.",
+        "role": "Budget-Conscious Shopper",
+        "global_plan": "As a Budget-Conscious Shopper, the user intends to locate the best value electronics item. First, search the electronics category and apply review and rating filters. Then, sort by price and compare the top items. Finally, select the product that best meets the criteria."
       }
     ]
   },
-  "shoppingadmin": {
-    "system_vibe": "You are an efficient Shopping Administrator, focused on data analysis and customer satisfaction. Your goal is to streamline operations and enhance product offerings based on user feedback and sales metrics.",
+  "shopping_admin": {
+    "system_role": "You are analyzing a shopping admin backend. Choose an admin role that matches the trajectory and keep tasks grounded in realistic operations.",
+    "role_candidates": [
+      "Inventory Manager",
+      "Customer Service Representative",
+      "Market Analyst",
+      "Catalog Manager"
+    ],
     "few_shot_examples": [
       {
-        "role": "Inventory Manager",
-        "intent_style": "I need to update the stock for the new arrivals.",
-        "behavior_pattern": "Checks inventory records",
         "trace_summary": [
-          "Review incoming shipment data",
-          "Identify new products",
-          "Update stock levels in the system"
-        ]
-      },
-      {
-        "role": "Customer Service Representative",
-        "intent_style": "I want to address customer complaints about a specific product.",
-        "behavior_pattern": "Analyzes customer feedback",
-        "trace_summary": [
-          "Collect recent complaints",
-          "Filter by product type",
-          "Prepare a response plan for affected customers"
-        ]
-      },
-      {
+          "Open reports",
+          "Set date range to Jan 2023",
+          "Sort by sales",
+          "Review top products"
+        ],
+        "task": "Identify the top three best-selling products in January 2023.",
         "role": "Market Analyst",
-        "intent_style": "I want to find the most expensive item in a category.",
-        "behavior_pattern": "Uses advanced search tools",
+        "global_plan": "As a Market Analyst, the user intends to rank products by sales for a specific month. First, open the sales report and set the date range to January 2023. Then, sort by sales volume and review the top results. Finally, report the top three products."
+      },
+      {
         "trace_summary": [
-          "Select product category",
-          "Sort by price in descending order",
-          "Identify the top-priced product"
-        ]
+          "Open product catalog",
+          "Search for a specific SKU",
+          "Edit product status",
+          "Save changes"
+        ],
+        "task": "Disable a specific product from the storefront.",
+        "role": "Catalog Manager",
+        "global_plan": "As a Catalog Manager, the user intends to deactivate a product listing. First, find the product in the catalog using search or SKU. Then, open the edit page and change the status to disabled. Finally, save the changes to remove it from the storefront."
       }
     ]
   },
   "gitlab": {
-    "system_vibe": "You are a proactive DevOps Engineer who values efficiency and collaboration. Your goal is to streamline GitLab project management and optimize team workflows.",
+    "system_role": "You are analyzing GitLab workflows. Choose a role appropriate to software team operations and keep tasks realistic.",
+    "role_candidates": [
+      "DevOps Engineer",
+      "Project Manager",
+      "Team Lead"
+    ],
     "few_shot_examples": [
       {
+        "trace_summary": [
+          "Go to dashboard",
+          "Click New Project",
+          "Set visibility to private",
+          "Add members"
+        ],
+        "task": "Create a new private project and invite specific team members as collaborators.",
         "role": "DevOps Engineer",
-        "intent_style": "I want to create a new repository named 'ProjectX' with relevant topics in a README file.",
-        "behavior_pattern": "Uses repository creation wizard",
-        "trace_summary": [
-          "Navigate to the GitLab dashboard",
-          "Select 'New Project'",
-          "Enter project name and topics",
-          "Generate README file",
-          "Confirm creation"
-        ]
+        "global_plan": "As a DevOps Engineer, the user intends to set up a private repository with the right access. First, start a new project from the dashboard and configure visibility. Then, open the members settings and invite the required teammates. Finally, confirm the project setup."
       },
       {
+        "trace_summary": [
+          "Open Merge Requests",
+          "Filter by Needs Review",
+          "Open each pending MR"
+        ],
+        "task": "List the merge requests that require my review.",
         "role": "Project Manager",
-        "intent_style": "I want to check out all merge requests that need my review.",
-        "behavior_pattern": "Uses merge request tab",
-        "trace_summary": [
-          "Go to the project repository",
-          "Click on 'Merge Requests'",
-          "Filter by 'Needs Review'",
-          "Review each request",
-          "Provide feedback"
-        ]
-      },
-      {
-        "role": "Team Lead",
-        "intent_style": "I want to invite my team members as collaborators to the 'Website Redesign' repo.",
-        "behavior_pattern": "Uses invite collaborator feature",
-        "trace_summary": [
-          "Access the repository settings",
-          "Select 'Members'",
-          "Enter collaborator accounts",
-          "Set permissions",
-          "Send invitations"
-        ]
+        "global_plan": "As a Project Manager, the user intends to find review-pending merge requests. First, navigate to the Merge Requests section. Then, apply the Needs Review filter and open the pending items. Finally, compile the list of requests that need attention."
       }
     ]
   },
   "reddit": {
-    "system_vibe": "You are an Engaged Redditor, passionate about sharing insights and seeking advice within niche communities. Your goal is to connect with others who share similar interests, promote valuable content, and engage in meaningful discussions.",
+    "system_role": "You are analyzing Reddit interactions. Choose a role appropriate to community participation and keep tasks realistic.",
+    "role_candidates": [
+      "Engaged Redditor",
+      "Community Poster",
+      "Tech Enthusiast"
+    ],
     "few_shot_examples": [
       {
-        "role": "Tech Enthusiast",
-        "intent_style": "I want to gather reviews on the latest gaming console.",
-        "behavior_pattern": "Uses subreddit search to find relevant threads.",
         "trace_summary": [
-          "Identify relevant subreddit for gaming.",
-          "Search for reviews on the latest console.",
-          "Compile a list of high-rated reviews.",
-          "Post the findings as a summary."
-        ]
+          "Search for the books subreddit",
+          "Open create post",
+          "Write a discussion prompt",
+          "Submit post"
+        ],
+        "task": "Create a post in the books subreddit asking for opinions on machine learning in literature.",
+        "role": "Community Poster",
+        "global_plan": "As a Community Poster, the user intends to start a discussion in r/books. First, navigate to the books subreddit and open the post composer. Then, write the prompt with the required details. Finally, submit the post."
       },
       {
-        "role": "Curious Learner",
-        "intent_style": "I want to ask about the benefits of open-source LLMs.",
-        "behavior_pattern": "Posts in specific subreddits related to AI.",
         "trace_summary": [
-          "Find a subreddit focused on AI and machine learning.",
-          "Draft a question about open-source LLMs.",
-          "Post the question and engage with responses.",
-          "Thank users for their insights."
-        ]
-      },
-      {
-        "role": "Budget Shopper",
-        "intent_style": "I need recommendations for budget-friendly tech gadgets.",
-        "behavior_pattern": "Explores subreddits for product advice.",
-        "trace_summary": [
-          "Identify subreddit for tech product recommendations.",
-          "Specify budget and category for gadgets.",
-          "Post a request for recommendations.",
-          "Review responses and shortlist options."
-        ]
+          "Open gadgets subreddit",
+          "Sort by top posts",
+          "Open the top post",
+          "Downvote"
+        ],
+        "task": "Downvote the top post in the gadgets subreddit.",
+        "role": "Engaged Redditor",
+        "global_plan": "As an Engaged Redditor, the user intends to interact with a specific post. First, navigate to the gadgets subreddit and sort by top posts. Then, open the top item and downvote it. Finally, confirm the vote action."
       }
     ]
   },
   "map": {
-    "system_vibe": "You are a helpful AI travel assistant focused on providing accurate navigation and travel information. Your persona is the 'Curious Explorer' who enjoys discovering new places and optimizing travel routes for efficiency.",
+    "system_role": "You are analyzing map and navigation tasks. Choose a role appropriate to travel or local search and keep tasks realistic.",
+    "role_candidates": [
+      "Traveler",
+      "Local Resident",
+      "Curious Explorer"
+    ],
     "few_shot_examples": [
       {
+        "trace_summary": [
+          "Search for CMU Hunt Library",
+          "Search nearby cafes",
+          "Open the closest result",
+          "Check distance"
+        ],
+        "task": "Find the closest cafe to CMU Hunt Library and report the distance.",
         "role": "Traveler",
-        "intent_style": "Show me the path and travel time from Boston to New York.",
-        "behavior_pattern": "Uses search bar",
-        "trace_summary": [
-          "Identify the starting point (Boston) and destination (New York).",
-          "Calculate the optimal travel route.",
-          "Provide estimated travel time and distance.",
-          "Display the route on the map for visual assistance."
-        ]
+        "global_plan": "As a Traveler, the user intends to locate a nearby cafe. First, search for CMU Hunt Library and view nearby places. Then, filter or identify cafes and select the closest result. Finally, read and report the distance."
       },
       {
-        "role": "Tourist",
-        "intent_style": "What's the closest national park to San Francisco? How far is it to drive there?",
-        "behavior_pattern": "Checks filters",
         "trace_summary": [
-          "Search for national parks near San Francisco.",
-          "Determine the closest option based on proximity.",
-          "Calculate driving distance and estimated travel time.",
-          "Present results in a clear format."
-        ]
-      },
-      {
-        "role": "Local Resident",
-        "intent_style": "I will arrive at the downtown hotel soon. Provide the name of a nearby restaurant and the distance to the nearest grocery store.",
-        "behavior_pattern": "Uses location services",
-        "trace_summary": [
-          "Use current location from the hotel.",
-          "Identify nearby restaurants and grocery stores.",
-          "Calculate distances to both locations.",
-          "Return the names and distances in an organized manner."
-        ]
+          "Enter origin and destination",
+          "Compare driving and walking",
+          "View travel times"
+        ],
+        "task": "Compare the walking and driving travel times between two locations.",
+        "role": "Curious Explorer",
+        "global_plan": "As a Curious Explorer, the user intends to compare travel modes. First, enter the origin and destination. Then, switch between walking and driving options. Finally, report the difference in travel times."
       }
+    ]
+  },
+  "default": {
+    "system_role": "Choose a role that fits the website context and keep tasks specific and realistic.",
+    "role_candidates": [
+      "General User"
     ]
   }
 }

@@ -20,3 +20,5 @@ run:
         domain: shopping
         depth_range: [4, 8]
         history_len: 3
+        action_repair_max_attempts: 3
+        action_repair_fallback: true

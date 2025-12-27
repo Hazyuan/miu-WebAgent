@@ -3,34 +3,160 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 from typing import List, Optional
-from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
 
-from ..core import build_selector, fingerprint_dom, normalize_text
+from ..core import normalize_text
+from ..core.selectors import build_selector
 
 
-CLICK_TAGS = {"a", "button"}
-BUTTON_TYPES = {
-    "button",
-    "submit",
-    "reset",
-    "image",
-    "file",
-}
-TEXT_INPUT_TYPES = {
-    "text",
-    "search",
-    "email",
-    "url",
-    "tel",
-    "password",
-    "number",
-}
 _URL_PATTERN = re.compile(r"url:\s*(\S+)", re.IGNORECASE)
+_BAD_CHARS_RE = re.compile(r"[\uE000-\uF8FF\u0000-\u001F\u007F]")
+
+
+def _normalize_dom_text(text: str) -> str:
+    cleaned = normalize_text(text or "")
+    cleaned = _BAD_CHARS_RE.sub("", cleaned)
+    cleaned = " ".join(cleaned.split())
+    return cleaned.strip()
+
+
+def _make_text_selector(text: str) -> str:
+    cleaned = _normalize_dom_text(text or "")
+    if not cleaned:
+        return ""
+    return f"text={cleaned}"
+
+
+def _build_xpath(tag) -> str:
+    if not tag or not getattr(tag, "name", None):
+        return ""
+    parts = []
+    cur = tag
+    while cur is not None and getattr(cur, "name", None):
+        name = cur.name
+        if name == "[document]":
+            break
+        index = 1
+        parent = cur.parent
+        if parent is not None and getattr(parent, "find_all", None):
+            siblings = [sib for sib in parent.find_all(name, recursive=False)]
+            for i, sib in enumerate(siblings, 1):
+                if sib is cur:
+                    index = i
+                    break
+        parts.append(f"{name}[{index}]")
+        cur = parent
+    if not parts:
+        return ""
+    return "/" + "/".join(reversed(parts))
+
+
+def _candidate_attr_texts(tag) -> List[str]:
+    texts: List[str] = []
+    if not tag:
+        return texts
+    for key in ("aria-label", "title", "placeholder", "alt", "value", "name"):
+        val = tag.attrs.get(key)
+        if val is None:
+            continue
+        if isinstance(val, list):
+            val = " ".join(str(v) for v in val)
+        norm = _normalize_dom_text(str(val))
+        if norm:
+            texts.append(norm)
+    return texts
+
+
+def _is_typable(tag) -> bool:
+    if not tag or not getattr(tag, "name", None):
+        return False
+    if tag.name in {"textarea", "select"}:
+        return True
+    if tag.name == "input":
+        input_type = (tag.attrs.get("type") or "").lower()
+        return input_type not in {"button", "submit", "checkbox", "radio", "hidden", "image", "file"}
+    if (tag.attrs.get("contenteditable") or "").lower() in {"", "true", "plaintext-only"}:
+        return True
+    return False
+
+
+def _is_clickable(tag) -> bool:
+    if not tag or not getattr(tag, "name", None):
+        return False
+    if tag.name in {"a", "button", "summary", "label", "option"}:
+        return True
+    if tag.name == "input":
+        input_type = (tag.attrs.get("type") or "").lower()
+        return input_type in {"button", "submit", "radio", "checkbox", "image"}
+    role = (tag.attrs.get("role") or "").lower()
+    if role in {"button", "link", "menuitem", "tab", "checkbox", "radio"}:
+        return True
+    if tag.attrs.get("onclick") is not None:
+        return True
+    return False
+
+
+def _collect_dom_candidates(html: str):
+    if not html:
+        return []
+    soup = BeautifulSoup(html, "html.parser")
+    candidates = []
+    for tag in soup.find_all(True):
+        name = getattr(tag, "name", None)
+        if name in {"script", "style", "meta", "link"}:
+            continue
+        text = _normalize_dom_text(tag.get_text(" ", strip=True))
+        attrs = _candidate_attr_texts(tag)
+        if not text and not attrs:
+            continue
+        candidates.append(
+            {
+                "tag": tag,
+                "text": text,
+                "attrs": attrs,
+                "clickable": _is_clickable(tag),
+                "typable": _is_typable(tag),
+            }
+        )
+    return candidates
+
+
+def _match_dom_candidate(desc: str, action_type: str, candidates):
+    norm_desc = _normalize_dom_text(desc or "")
+    if not norm_desc or not candidates:
+        return None
+    best = None
+    for cand in candidates:
+        if action_type == "type" and not cand["typable"]:
+            continue
+        if action_type == "click" and not cand["clickable"]:
+            continue
+        if cand["text"] == norm_desc or norm_desc in cand["attrs"]:
+            return cand["tag"]
+        if best is None:
+            if cand["text"] and norm_desc in cand["text"]:
+                best = cand["tag"]
+            elif any(norm_desc in attr for attr in cand["attrs"]):
+                best = cand["tag"]
+    return best
+
+
+def build_dom_candidates(html: str):
+    return _collect_dom_candidates(html)
+
+
+def resolve_selector_from_candidates(desc: str, action_type: str, candidates) -> tuple[str, Optional[str]]:
+    tag = _match_dom_candidate(desc, action_type, candidates)
+    if tag is None:
+        return "", None
+    selector = build_selector(tag)
+    xpath = _build_xpath(tag) or None
+    return selector, xpath
 
 def extract_interactions_ax(
     ax_nodes: Optional[List[dict]],
+    html: Optional[str] = None,
     max_candidates: int = 200,
 ) -> List["Interaction"]:
     """
@@ -39,6 +165,7 @@ def extract_interactions_ax(
     if not ax_nodes:
         return []
     interactions: List[Interaction] = []
+    dom_candidates = _collect_dom_candidates(html or "") if html else []
     click_roles = {"link", "button", "menuitem", "tab", "checkbox", "radio"}
     type_roles = {"textbox", "combobox", "searchbox", "spinbutton"}
     for node in ax_nodes:
@@ -55,10 +182,15 @@ def extract_interactions_ax(
             continue
         if role in click_roles:
             desc = name or role or f"node-{ax_id}"
+            selector = ""
+            xpath = None
+            if dom_candidates:
+                selector, xpath = resolve_selector_from_candidates(desc, "click", dom_candidates)
             interactions.append(
                 Interaction(
                     action_type="click",
-                    selector="",  # ScriptEnv uses ax_id; selector unused.
+                    selector=selector,
+                    xpath=xpath,
                     description=desc,
                     target_url=target_url,
                     text_hint=None,
@@ -68,13 +200,18 @@ def extract_interactions_ax(
             )
         if role in type_roles:
             desc = name or role or f"field-{ax_id}"
+            selector = ""
+            xpath = None
+            if dom_candidates:
+                selector, xpath = resolve_selector_from_candidates(desc, "type", dom_candidates)
             interactions.append(
                 Interaction(
                     action_type="type",
-                    selector="",
+                    selector=selector,
+                    xpath=xpath,
                     description=desc,
                     target_url=None,
-                    text_hint=desc,
+                    text_hint=None,
                     ax_id=str(ax_id),
                     score=1.5 + min(len(desc.split()), 6) * 0.5,
                 )
@@ -90,118 +227,8 @@ class Interaction:
     action_type: str  # "click" or "type" or "navigate"
     selector: str
     description: str
+    xpath: Optional[str] = None
     target_url: Optional[str] = None
     text_hint: Optional[str] = None
     ax_id: Optional[str] = None
     score: float = 0.0
-
-
-def _score_interaction(tag) -> float:
-    """Lightweight heuristic: prefer visible text and semantically strong tags."""
-    tag_name = tag.name.lower()
-    text = normalize_text(tag.get_text(" ", strip=True))
-    score = 0.0
-    if text:
-        score += min(len(text.split()), 6) * 0.5
-    if tag_name in ("button",):
-        score += 2.0
-    if tag_name == "a":
-        score += 1.5
-    if tag.attrs.get("role") == "button":
-        score += 1.0
-    if tag.attrs.get("aria-label"):
-        score += 0.5
-    return score
-
-
-def extract_interactions(
-    html: str,
-    base_url: str,
-    max_candidates: int = 50,
-    ax_nodes: Optional[List[dict]] = None,
-) -> List[Interaction]:
-    """
-    Find clickable and fillable elements on the page.
-
-    Returns candidates sorted by heuristic score.
-    """
-    soup = BeautifulSoup(html or "", "html.parser")
-    interactions: List[Interaction] = []
-
-    # Clickables: anchors, buttons, role=button, click handlers, tabbables
-    clickable_tags = soup.find_all(
-        lambda t: (
-            t.name in CLICK_TAGS
-            or t.attrs.get("role") == "button"
-            or t.attrs.get("onclick") is not None
-            or t.attrs.get("tabindex") is not None
-            or (t.name == "input" and (t.attrs.get("type") or "").lower() in BUTTON_TYPES)
-        )
-    )
-    for tag in clickable_tags:
-        selector = build_selector(tag)
-        text = normalize_text(tag.get_text(" ", strip=True) or tag.attrs.get("aria-label") or "")
-        href = tag.attrs.get("href")
-        target_url = urljoin(base_url, href) if href else None
-        interactions.append(
-            Interaction(
-                action_type="click",
-                selector=selector,
-                description=text or selector,
-                target_url=target_url,
-                score=_score_interaction(tag),
-            )
-        )
-
-    # Fillable: text-like inputs, textarea, contenteditable
-    fillables = soup.find_all(
-        lambda t: (
-            (t.name == "input" and (t.attrs.get("type") or "").lower() in TEXT_INPUT_TYPES)
-            or t.name == "textarea"
-            or t.attrs.get("contenteditable") in ("true", "True", True)
-        )
-    )
-    for tag in fillables:
-        selector = build_selector(tag)
-        label = tag.attrs.get("placeholder") or tag.attrs.get("aria-label") or ""
-        label = label or normalize_text(tag.get_text(" ", strip=True))
-        interactions.append(
-            Interaction(
-                action_type="type",
-                selector=selector,
-                description=label or selector,
-                text_hint=label or None,
-                score=_score_interaction(tag) + 0.5,
-            )
-        )
-
-    # match to accessibility nodes (if provided) to attach ax_id
-    def _match_ax_id(desc: str, action_type: str) -> Optional[str]:
-        if not ax_nodes:
-            return None
-        desc_norm = normalize_text(desc).lower()
-        role_whitelist = {
-            "click": {"link", "button", "menuitem", "tab", "checkbox", "radio"},
-            "type": {"textbox", "combobox", "searchbox", "spinbutton"},
-        }.get(action_type, set())
-        # 1) exact name match
-        for node in ax_nodes:
-            name = normalize_text(node.get("name") or "").lower()
-            role = (node.get("role") or "").lower()
-            if role_whitelist and role not in role_whitelist:
-                continue
-            if name and name == desc_norm:
-                return str(node.get("id"))
-        # 2) substring match
-        for node in ax_nodes:
-            name = normalize_text(node.get("name") or "").lower()
-            if name and name in desc_norm:
-                return str(node.get("id"))
-        # no confident match; avoid attaching arbitrary ax_id
-        return None
-
-    for inter in interactions:
-        inter.ax_id = _match_ax_id(inter.description, inter.action_type)
-
-    interactions.sort(key=lambda i: i.score, reverse=True)
-    return interactions[:max_candidates]

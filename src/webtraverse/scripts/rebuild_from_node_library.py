@@ -59,6 +59,7 @@ def _load_nodes(node_dir: Path) -> Tuple[List[Dict], List[Dict], str]:
                     "action_text": node["metadata"].get("action_desc_parent") or node["metadata"].get("action_desc"),
                     "ax_id": node["metadata"].get("ax_id_parent") or node["metadata"].get("ax_id"),
                     "selector": node["metadata"].get("selector"),
+                    "xpath": node["metadata"].get("xpath"),
                     "target_url": node["metadata"].get("target_url"),
                 }
             )

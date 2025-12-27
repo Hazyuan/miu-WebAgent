@@ -60,7 +60,7 @@ def _pick_fine_stage(stages: list[Dict[str, Any]]) -> Dict[str, Any]:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run a single fine-grained exploration from base_url.")
-    parser.add_argument("--config", default="configs/shopadmin_scriptenv_iter.yaml")
+    parser.add_argument("--config", default="configs/iter/shopadmin_scriptenv_iter.yaml")
     parser.add_argument(
         "--set",
         action="append",
@@ -137,8 +137,6 @@ def main() -> None:
         storage_state=driver_cfg.get("storage_state"),
         timeout_ms=int(driver_cfg.get("timeout_ms", 30000)),
         include_url_in_axtree=bool(driver_cfg.get("include_url_in_axtree", False)),
-        post_action_poll_ms=int(driver_cfg.get("post_action_poll_ms", 400)),
-        post_action_max_polls=int(driver_cfg.get("post_action_max_polls", 3)),
     )
     driver = driver_conf.build(base_url=base_url, auth_dir=Path("auth"))
     driver_factory = lambda: driver_conf.build(base_url=base_url, auth_dir=Path("auth"))

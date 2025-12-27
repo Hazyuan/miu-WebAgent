@@ -247,6 +247,45 @@ class CategorySelectionPromptBuilder(BasePromptBuilder):
     Build messages for element categorization + sampling (used by CategoryLLMPolicy).
     """
 
+    def __init__(self, system_override: Any = None, site_guidance: Optional[Dict[str, Any]] = None):
+        super().__init__(system_override=system_override)
+        self.site_guidance = site_guidance or {}
+
+    def _format_guidance_block(self) -> List[str]:
+        guide = self.site_guidance or {}
+        if not guide:
+            return []
+        lines: List[str] = []
+        identity = guide.get("identity") or ""
+        if identity:
+            lines.append(f"Identity: {identity}")
+        intent_focus = guide.get("intent_focus") or []
+        if intent_focus:
+            lines.append("Intent focus:")
+            for item in intent_focus:
+                lines.append(f"- {item}")
+        exploration_flow = guide.get("exploration_flow") or []
+        if exploration_flow:
+            lines.append("Exploration flow:")
+            for item in exploration_flow:
+                lines.append(f"- {item}")
+        guardrails = guide.get("guardrails") or []
+        if guardrails:
+            lines.append("Guardrails:")
+            for item in guardrails:
+                lines.append(f"- {item}")
+        signals = guide.get("signals") or {}
+        if signals:
+            lines.append("Signals:")
+            for key, values in signals.items():
+                if not values:
+                    continue
+                if isinstance(values, list):
+                    lines.append(f"- {key}: {', '.join(values)}")
+                else:
+                    lines.append(f"- {key}: {values}")
+        return lines
+
     def system_message(self) -> str:
         override = self._override_text()
         if override:
@@ -265,6 +304,7 @@ class CategorySelectionPromptBuilder(BasePromptBuilder):
             Output JSON only: {"selection": [{"category": "...", "elements": [{"element_id": "...", "value": ""}]}]}.
             - element_id must come from the candidates (AXTree id/ax_id).
             - Provide a short value only when TYPE is appropriate; otherwise keep value empty.
+            - TYPE value should be realistic and match the field label/placeholder (avoid generic "text").
             - Do NOT worry about limits; the system will cap per-category and total counts.
             """
         )
@@ -288,14 +328,26 @@ class CategorySelectionPromptBuilder(BasePromptBuilder):
         lines = []
         input_mode_lc = (input_mode or "").lower()
         include_axtree = input_mode_lc not in {"actions_only", "candidates_only", "nodes_only"}
+        no_action_list = input_mode_lc in {"axtree_only", "axtree+intent", "axtree_intent", "axtree_guided", "intent_only", "guided"}
+        include_actions = not no_action_list
+        guidance_lines = self._format_guidance_block()
+        if guidance_lines:
+            lines.append("Site guidance:")
+            lines.extend(guidance_lines)
         if include_axtree and axtree_text:
-            lines.append("AXTree (truncated):")
-            lines.append(axtree_text[:4000])
-        lines.append("Actionable nodes (from the same AXTree observation):")
-        for inter in interactions:
+            lines.append("AXTree:")
+            lines.append(axtree_text)
+        if include_actions:
+            lines.append("Actionable nodes (from the same AXTree observation):")
+            for inter in interactions:
+                lines.append(
+                    f"id='{inter.get('ax_id')}' text='{inter.get('description')}' "
+                    f"target_url='{inter.get('target_url')}' action_type='{inter.get('action_type')}'"
+                )
+        else:
+            lines.append("No candidate list is provided. Select element ids directly from the AXTree lines (e.g., [123]).")
             lines.append(
-                f"id='{inter.get('ax_id')}' text='{inter.get('description')}' "
-                f"target_url='{inter.get('target_url')}' action_type='{inter.get('action_type')}'"
+                "Focus on interactive roles: link, button, textbox, combobox, listbox, checkbox, tab, menuitem, option, row, item."
             )
         user = {"role": "user", "content": [{"type": "text", "text": "\n".join(lines)}]}
         return [sys, user]
@@ -305,16 +357,16 @@ class CategorySelectionPromptBuilder(BasePromptBuilder):
 
 class PlanSynthesisPromptBuilder(BasePromptBuilder):
     """
-    Build messages to infer task/persona/global plan from a trajectory summary + vibe.
+    Build messages to infer task/role/global plan from a trajectory summary + role guidance.
     """
 
     def system_message(self, vibe_system: str = "") -> str:
         base_sys = dedent(
             """\
-            You are an expert User Behavior Analyst and Strategic Planner for web agents.
-            Your goal is to reverse-engineer a user's high-level intent based on their navigation trajectory.
+            You are an expert Web Task Reverse-Engineer.
+            Your goal is to infer a realistic, concrete user task and role from a navigation trajectory.
 
-            Output strict JSON: {"task": "...", "persona": "...", "global_plan": "...", "is_success": bool}. The global_plan must be a single narrative string (not a list).
+            Output strict JSON: {"task": "...", "role": "...", "global_plan": "...", "is_success": bool}. The global_plan must be a single narrative string (not a list).
             """
         )
         if isinstance(self.system_override, str) and self.system_override:
@@ -335,19 +387,28 @@ class PlanSynthesisPromptBuilder(BasePromptBuilder):
 
             def _default_output(ex: Dict[str, Any]) -> str:
                 payload = {
-                    "task": ex.get("task") or ex.get("role") or "",
-                    "persona": ex.get("persona") or "",
+                    "task": ex.get("task") or "",
+                    "role": ex.get("role") or "",
                     "global_plan": ex.get("global_plan") or ex.get("behavior_pattern") or "",
                 }
                 return json.dumps(payload, ensure_ascii=False)
 
-            few_shot_block = _format_few_shot_block(vibe.get("few_shot_examples") or [], fmt, default_output_fn=_default_output)
+            raw_examples = vibe.get("few_shot_examples") or []
+            few_shot_examples = []
+            for ex in raw_examples:
+                if isinstance(ex, dict):
+                    trace_val = ex.get("trace_summary")
+                    if isinstance(trace_val, list) and "input" not in ex:
+                        ex = dict(ex)
+                        ex["input"] = "\n".join(str(t) for t in trace_val)
+                few_shot_examples.append(ex)
+            few_shot_block = _format_few_shot_block(few_shot_examples, fmt, default_output_fn=_default_output)
             system_text, user_text = _render_from_template(
                 tmpl,
                 domain=domain or "",
                 trace_summary=trace_summary or "",
                 final_hint=final_hint or "",
-                system_vibe=vibe.get("system_vibe") or "",
+                system_vibe=vibe.get("system_role") or vibe.get("system_vibe") or "",
                 few_shot_block=few_shot_block,
             )
             sys = {"role": "system", "content": [{"type": "text", "text": system_text}]}
@@ -355,7 +416,7 @@ class PlanSynthesisPromptBuilder(BasePromptBuilder):
             return [sys, user]
         
         # 1. System Message Construction
-        sys_text = self.system_message(vibe.get("system_vibe", ""))
+        sys_text = self.system_message(vibe.get("system_role") or vibe.get("system_vibe", ""))
         sys = {"role": "system", "content": [{"type": "text", "text": sys_text}]}
         
         # 2. User Content Construction
@@ -364,15 +425,39 @@ class PlanSynthesisPromptBuilder(BasePromptBuilder):
         # Domain Context
         if domain:
             user_blocks.append(self._text_block("Domain", domain))
+
+        role_candidates = vibe.get("role_candidates") or vibe.get("roles") or []
+        if role_candidates:
+            if isinstance(role_candidates[0], dict):
+                role_lines = [rc.get("name") or rc.get("role") or "" for rc in role_candidates]
+            else:
+                role_lines = [str(rc) for rc in role_candidates]
+            role_lines = [line for line in role_lines if line]
+            if role_lines:
+                user_blocks.append(self._text_block("Role Candidates", "\n".join(role_lines)))
             
         # Few-shot Examples (Crucial for Vibe)
         few_shots = vibe.get("few_shot_examples") or []
         if few_shots:
             examples_str = ""
             for i, ex in enumerate(few_shots):
+                trace_val = ex.get("trace_summary", "")
+                if isinstance(trace_val, list):
+                    trace_val = "\n".join(str(t) for t in trace_val)
                 examples_str += f"Example {i+1}:\n"
-                examples_str += f"Trace: {ex.get('trace_summary', '')}\n"
-                examples_str += f"Output: {json.dumps({'task': ex.get('role', ''), 'plan': ex.get('behavior_pattern', '')}, ensure_ascii=False)}\n\n"
+                examples_str += f"Trace: {trace_val}\n"
+                examples_str += (
+                    "Output: "
+                    + json.dumps(
+                        {
+                            "task": ex.get("task", ""),
+                            "role": ex.get("role", ""),
+                            "global_plan": ex.get("global_plan") or ex.get("behavior_pattern", ""),
+                        },
+                        ensure_ascii=False,
+                    )
+                    + "\n\n"
+                )
             user_blocks.append(self._text_block("Reference Examples", examples_str))
 
         # Main Input
@@ -384,8 +469,8 @@ class PlanSynthesisPromptBuilder(BasePromptBuilder):
             "type": "text", 
             "text": dedent("""\
                 Analyze the trajectory. 
-                1. Infer the specific Task. 
-                2. Assign a Persona. 
+                1. Infer a specific, realistic Task. 
+                2. Assign a site-appropriate Role. 
                 3. Write a long-range Global Plan as a single narrative (multi-sentence).
                 4. Determine Success.
                 
@@ -409,10 +494,10 @@ class ThoughtSynthesisPromptBuilder(BasePromptBuilder):
         return dedent(
             """\
             You are the cognitive engine of an advanced Web Agent.
-            You are executing a High-Level Task under a specific Persona.
+            You are executing a High-Level Task under a specific Role.
             Your goal: Percieve the state, align with the Global Plan, and justify the next action.
 
-            Output strict JSON: {"current_plan_step": "...", "observation_summary": "...", "thought": "...", "low_level_instruction": "...", "action": {...}}.
+            Output strict JSON: {"current_plan": "...", "observation_summary": "...", "reasoning": "...", "low_level_instruction": "...", "action": {...}}.
             """
         )
 
@@ -436,7 +521,7 @@ class ThoughtSynthesisPromptBuilder(BasePromptBuilder):
             )
             system_text, user_text = _render_from_template(
                 tmpl,
-                persona=plan_context.get("persona") or "",
+                persona=plan_context.get("role") or plan_context.get("persona") or "",
                 task=plan_context.get("task") or "",
                 global_plan=global_plan_lines,
                 history_block=history_block,
@@ -455,7 +540,7 @@ class ThoughtSynthesisPromptBuilder(BasePromptBuilder):
         user_blocks = []
 
         # Context: Persona & Plan
-        context_str = f"Persona: {plan_context.get('persona', 'Agent')}\n"
+        context_str = f"Role: {plan_context.get('role', plan_context.get('persona', 'Agent'))}\n"
         context_str += f"Task: {plan_context.get('task', 'Unknown')}\n"
         context_str += "Global Plan:\n"
         global_plan_val = plan_context.get("global_plan", "")
@@ -483,9 +568,9 @@ class ThoughtSynthesisPromptBuilder(BasePromptBuilder):
             "type": "text",
             "text": dedent("""\
                 You MUST justify why this Target Action is the correct next move.
-                1. Identify the 'current_plan_step' from the Global Plan.
+                1. Identify the 'current_plan' from the Global Plan.
                 2. Summarize the 'observation' relevant to this step.
-                3. Provide 'thought' (reasoning): Connect the Plan -> Observation -> Action.
+                3. Provide 'reasoning': Connect the Plan -> Observation -> Action.
                 4. Generate a 'low_level_instruction' for the action.
 
                 Respond with JSON only.
@@ -498,7 +583,7 @@ class ThoughtSynthesisPromptBuilder(BasePromptBuilder):
 
 class AtomicSynthesisPromptBuilder(BasePromptBuilder):
     """
-    Build messages for atomic single-step synthesis (task + thought + action).
+    Build messages for atomic single-step synthesis (task only).
     """
 
     def system_message(self) -> str:
@@ -506,12 +591,10 @@ class AtomicSynthesisPromptBuilder(BasePromptBuilder):
             return self.system_override
         return dedent(
             """\
-            You are an autonomous intelligent agent navigating a web browser.
-            You must infer a SINGLE-step task and provide thought/action for the next move.
+            You are a web task labeler.
+            You must infer a SINGLE-step task description for the next move.
 
-            Output JSON only with fields:
-            {"task": "...", "persona": "...", "observation_summary": "...", "thought": "...",
-             "low_level_instruction": "...", "action": {...}}.
+            Output JSON only: {"task": "..."}.
             """
         )
 
@@ -553,8 +636,8 @@ class AtomicSynthesisPromptBuilder(BasePromptBuilder):
             {
                 "type": "text",
                 "text": (
-                    "Summarize observation, justify the action, and output JSON only "
-                    "with task/persona/global_plan + thought/action fields."
+                    "Infer a concise single-step task description and output JSON only: "
+                    "{\"task\": \"...\"}."
                 ),
             }
         )

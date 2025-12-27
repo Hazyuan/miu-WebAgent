@@ -1,4 +1,11 @@
-from .elements import Interaction, extract_interactions, extract_interactions_ax
-from .webarena_props import extract_webarena_actions
+from .elements import Interaction, extract_interactions_ax
 
-__all__ = ["Interaction", "extract_interactions", "extract_interactions_ax", "extract_webarena_actions"]
+
+def extract_interactions(*args, **kwargs):
+    raise RuntimeError(
+        "extract_interactions is deprecated; use extract_interactions_ax "
+        "or legacy.html_interactions.extract_interactions."
+    )
+
+
+__all__ = ["Interaction", "extract_interactions_ax", "extract_interactions"]

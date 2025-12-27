@@ -9,7 +9,7 @@ from ...llm.client import LLMClient
 @dataclass
 class AtomicSynthesizer:
     """
-    Single-step atomic synthesizer (task/persona + thought + action) in one call.
+    Single-step atomic task labeler (task only).
     """
 
     config: Dict[str, Any]
@@ -57,15 +57,6 @@ class AtomicSynthesizer:
     def run(self, obs: str, action: Dict[str, Any], history: List[Dict[str, Any]], metadata: Dict[str, Any]) -> Dict[str, Any]:
         fallback = {
             "task": metadata.get("objective") or "Single-step task",
-            "persona": metadata.get("persona") or "Neutral agent",
-            "observation_summary": "",
-            "thought": "",
-            "low_level_instruction": action.get("action_template_parent")
-            or action.get("action_template")
-            or action.get("action_desc_parent")
-            or action.get("action_desc")
-            or "",
-            "action": action,
         }
         if not self.prompt_builder:
             return fallback
@@ -78,6 +69,4 @@ class AtomicSynthesizer:
         result = self._chat_json(messages)
         merged = dict(fallback)
         merged.update({k: v for k, v in result.items() if v is not None})
-        if "action" not in merged:
-            merged["action"] = action
         return merged

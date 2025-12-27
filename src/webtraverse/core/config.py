@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Optional, Tuple
 from urllib.parse import urlparse
 
-from ..drivers import BrowserGymRunner, HttpFetcher, PlaywrightDriver
+from ..drivers import ScriptEnvDriver
 from ..pipeline import AnnotationPipeline
 from ..policy import CategoryLLMPolicy, HeuristicPolicy
 from ..prompts import PromptManager
@@ -151,36 +151,21 @@ def _ensure_storage_state(base_url: str, storage_state: Optional[str], auth_fold
 
 @dataclass
 class DriverConfig:
-    mode: str = "http"  # http | browsergym | playwright | scriptenv
+    mode: str = "scriptenv"
     storage_state: Optional[str] = None
     timeout_ms: int = 30000
+    current_viewport_only: bool = False
     include_url_in_axtree: bool = False
-    post_action_poll_ms: int = 400
-    post_action_max_polls: int = 3
 
     def build(self, base_url: str, auth_dir: Path):
         resolved_state = _ensure_storage_state(base_url, self.storage_state, auth_dir)
-        if self.mode == "browsergym":
-            return BrowserGymRunner(
-                headless=True,
-                storage_state_path=resolved_state,
-                env_kwargs={},
-                nav_timeout_ms=self.timeout_ms,
-            )
-        if self.mode == "http":
-            return HttpFetcher(storage_state=resolved_state)
-        if self.mode == "playwright":
-            return PlaywrightDriver(headless=True, storage_state=resolved_state, timeout_ms=self.timeout_ms)
         if self.mode == "scriptenv":
-            from ..drivers.scriptenv import ScriptEnvDriver
-
             return ScriptEnvDriver(
                 headless=True,
                 storage_state=resolved_state,
                 timeout_ms=self.timeout_ms,
+                current_viewport_only=self.current_viewport_only,
                 include_url_in_axtree=self.include_url_in_axtree,
-                post_action_poll_ms=self.post_action_poll_ms,
-                post_action_max_polls=self.post_action_max_polls,
             )
         raise ValueError(f"Unknown driver mode {self.mode}")
 
@@ -196,6 +181,8 @@ class PolicyConfig:
     per_page: int = 6
     max_per_category: int = 2
     category_input: str = "axtree+actions"
+    allow_type_without_text: bool = False
+    default_type_text: str = "text"
 
     def build(self, prompt_manager: Optional[PromptManager] = None):
         builder = None
@@ -211,6 +198,8 @@ class PolicyConfig:
                 max_per_category=self.max_per_category,
                 prompt_builder=builder,
                 input_mode=self.category_input,
+                allow_type_without_text=self.allow_type_without_text,
+                default_type_text=self.default_type_text,
             )
         if self.name in {"category-llm", "axtree-llm", "axtree_selection"}:
             raise ValueError("Policy name is deprecated; use 'llm_action'.")

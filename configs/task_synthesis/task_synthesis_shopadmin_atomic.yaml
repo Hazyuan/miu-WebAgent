@@ -11,7 +11,7 @@ run:
         domain: "shopping_admin"
         history_len: 0
         axtree_limit: 1200
-        vibe_config: "src/webtraverse/prompts/templates/vibe_config.json"
+        role_config: "src/webtraverse/prompts/templates/vibe_config.json"
         model: "gpt-4o-mini"
       sampler:
         mode: atomic       # 遍历所有 edge

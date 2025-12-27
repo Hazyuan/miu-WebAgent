@@ -73,7 +73,17 @@ class ReplayGraph:
         }
 
     def save(self, path: Path) -> None:
-        # best-effort edge dedup before saving (first by action key, then collapse by from->to)
+        self.dedup_edges()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(self.to_dict(), f, indent=2)
+
+    def dedup_edges(self) -> None:
+        """
+        Best-effort edge dedup:
+        1) unique by (from, to, action_text/selector/action) keeping one with target_url if available.
+        2) collapse to one edge per (from, to) (prefer with target_url, then stable).
+        """
         by_key = {}
         for e in self.edges:
             key = (e.get("from"), e.get("to"), e.get("action") or e.get("selector") or e.get("action_text") or "")
@@ -87,10 +97,10 @@ class ReplayGraph:
             if cur is None or (not cur.get("target_url") and e.get("target_url")):
                 by_pair[pair] = e
         self.edges = list(by_pair.values())
-        self._edge_keys = set((e.get("from"), e.get("to"), e.get("action") or e.get("selector") or e.get("action_text") or "") for e in self.edges)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(self.to_dict(), f, indent=2)
+        self._edge_keys = set(
+            (e.get("from"), e.get("to"), e.get("action") or e.get("selector") or e.get("action_text") or "")
+            for e in self.edges
+        )
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "ReplayGraph":

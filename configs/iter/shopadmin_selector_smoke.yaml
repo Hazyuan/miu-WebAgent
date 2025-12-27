@@ -1,0 +1,35 @@
+run:
+  base_url: "http://52.15.66.76:7780/admin"
+  output_root: outputs
+  run_id: "shopadmin_selector_smoke"
+  iterations: 1
+  respect_stage_order: true
+  driver:
+    mode: scriptenv
+    storage_state: auth/shopping_admin_state.json
+    timeout_ms: 30000
+    current_viewport_only: false
+  annotate:
+    enabled: false
+  stages:
+    - name: base
+      explore:
+        max_depth: 1
+        max_nodes: 8
+        per_page: 6
+        dedup_mode: axtree
+        concurrency: 1
+      policy:
+        name: heuristic
+    - name: fine_grained
+      seed_selector: frontier_diverse
+      seed_limit: 8
+      explore:
+        max_depth: 1
+        max_nodes: 8
+        per_node: 4
+        dedup_mode: axtree
+        stay_on_page: true
+        concurrency: 1
+      policy:
+        name: heuristic

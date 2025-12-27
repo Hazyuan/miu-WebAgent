@@ -79,6 +79,15 @@ EXACT_MATCH = [True, True, True, True]
 KEYWORDS = ["", "", "Dashboard", "Delete"]
 
 
+def _launch_chromium(playwright, headless: bool, slow_mo: int = 0):
+    return playwright.chromium.launch(
+        headless=headless,
+        slow_mo=slow_mo,
+        chromium_sandbox=False,
+        args=["--disable-setuid-sandbox", "--disable-seccomp-filter-sandbox", "--disable-gpu-sandbox"],
+    )
+
+
 def login_site(site: str, auth_folder: str = "./.auth") -> None:
     """Login a single site and save storage state."""
     required = {
@@ -91,7 +100,7 @@ def login_site(site: str, auth_folder: str = "./.auth") -> None:
         raise ValueError(f"Env for {site} is missing; please set corresponding URL before running auto_login.")
     context_manager = sync_playwright()
     playwright = context_manager.__enter__()
-    browser = playwright.chromium.launch(headless=HEADLESS, slow_mo=SLOW_MO)
+    browser = _launch_chromium(playwright, headless=HEADLESS, slow_mo=SLOW_MO)
     context = browser.new_context()
     page = context.new_page()
 
@@ -115,8 +124,24 @@ def login_site(site: str, auth_folder: str = "./.auth") -> None:
         username = ACCOUNTS["shopping_admin"]["username"]
         password = ACCOUNTS["shopping_admin"]["password"]
         page.goto(f"{SHOPPING_ADMIN}", timeout=60000)
-        page.get_by_placeholder("user name").fill(username)
-        page.get_by_placeholder("password").fill(password)
+        page.wait_for_load_state("domcontentloaded")
+        filled = False
+        try:
+            page.locator("input[name='login[username]']").fill(username)
+            page.locator("input[name='login[password]']").fill(password)
+            filled = True
+        except Exception:
+            filled = False
+        if not filled:
+            try:
+                page.get_by_placeholder("User Name").fill(username)
+                page.get_by_placeholder("Password").fill(password)
+                filled = True
+            except Exception:
+                filled = False
+        if not filled:
+            page.get_by_placeholder("user name").fill(username)
+            page.get_by_placeholder("password").fill(password)
         page.get_by_role("button", name="Sign in").click()
 
     if site == "gitlab":
@@ -142,7 +167,7 @@ def is_expired(
 
     context_manager = sync_playwright()
     playwright = context_manager.__enter__()
-    browser = playwright.chromium.launch(headless=True, slow_mo=SLOW_MO)
+    browser = _launch_chromium(playwright, headless=True, slow_mo=SLOW_MO)
     context = browser.new_context(storage_state=storage_state)
     page = context.new_page()
     page.goto(url, timeout=100000)
@@ -167,7 +192,7 @@ def renew_comb(comb: list[str], auth_folder: str = "./.auth") -> None:
     print(f"[LOGIN] Start renewing {comb} ...")
     context_manager = sync_playwright()
     playwright = context_manager.__enter__()
-    browser = playwright.chromium.launch(headless=HEADLESS)
+    browser = _launch_chromium(playwright, headless=HEADLESS)
     context = browser.new_context()
     page = context.new_page()
 

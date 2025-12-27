@@ -21,7 +21,7 @@ def _safe_json_loads(raw: str) -> Dict[str, Any]:
 @dataclass
 class BasePlanSynthesizer(ABC):
     """
-    Macro-level synthesizer: infer task/persona/global plan from a trajectory summary.
+    Macro-level synthesizer: infer task/role/global plan from a trajectory summary.
     """
 
     config: Dict[str, Any]

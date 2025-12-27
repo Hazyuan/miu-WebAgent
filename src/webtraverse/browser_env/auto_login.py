@@ -32,6 +32,15 @@ EXACT_MATCH = [True, True, True, True]
 KEYWORDS = ["", "", "Dashboard", "Delete"]
 
 
+def _launch_chromium(playwright, headless: bool, slow_mo: int = 0):
+    return playwright.chromium.launch(
+        headless=headless,
+        slow_mo=slow_mo,
+        chromium_sandbox=False,
+        args=["--disable-setuid-sandbox", "--disable-seccomp-filter-sandbox", "--disable-gpu-sandbox"],
+    )
+
+
 def is_expired(
     storage_state: Path, url: str, keyword: str, url_exact: bool = True
 ) -> bool:
@@ -41,7 +50,7 @@ def is_expired(
 
     context_manager = sync_playwright()
     playwright = context_manager.__enter__()
-    browser = playwright.chromium.launch(headless=True, slow_mo=SLOW_MO)
+    browser = _launch_chromium(playwright, headless=True, slow_mo=SLOW_MO)
     context = browser.new_context(storage_state=storage_state)
     page = context.new_page()
     page.goto(url)
@@ -61,7 +70,7 @@ def is_expired(
 def renew_comb(comb: list[str], auth_folder: str = "./.auth") -> None:
     context_manager = sync_playwright()
     playwright = context_manager.__enter__()
-    browser = playwright.chromium.launch(headless=HEADLESS)
+    browser = _launch_chromium(playwright, headless=HEADLESS)
     context = browser.new_context()
     page = context.new_page()
 

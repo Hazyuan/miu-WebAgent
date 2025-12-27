@@ -161,8 +161,8 @@ stage:
 ## 🔍 7. Debug & Verification (shopadmin configs)
 
 - 配置覆盖
-  - [ ] 使用 `configs/task_synthesis_shopadmin.yaml` 跑 composite 流：确认 `plan/persona/global_plan/is_success` 字段完整且与模板字段一致；检查 thought 帧中的 `action_template/selector/target_url/ax_id` 对齐 node_library/meta。
-  - [ ] 使用 `configs/task_synthesis_shopadmin_atomic.yaml` 跑 atomic 流：核对 edge 级样本数量、动作字段完整性（action_type/selector/target/url/ax_id），确认无缺失。
+  - [ ] 使用 `configs/task_synthesis/task_synthesis_shopadmin.yaml` 跑 composite 流：确认 `plan/persona/global_plan/is_success` 字段完整且与模板字段一致；检查 thought 帧中的 `action_template/selector/target_url/ax_id` 对齐 node_library/meta。
+  - [ ] 使用 `configs/task_synthesis/task_synthesis_shopadmin_atomic.yaml` 跑 atomic 流：核对 edge 级样本数量、动作字段完整性（action_type/selector/target/url/ax_id），确认无缺失。
 - Prompt 采样与留档
   - [ ] `plan_synthesis`：采样若干输入（trace_summary + final_hint + vibe/domain）及模型输出 JSON，保留样例以便调参。
   - [ ] `thought_synthesis`：采样若干输入（plan_context + obs 摘要 + action + history）及输出 JSON，检查 `current_plan_step/observation_summary/thought/low_level_instruction/action`。

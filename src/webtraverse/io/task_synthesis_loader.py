@@ -83,6 +83,7 @@ def sample_composite_paths(
     edges: List[Dict[str, Any]],
     depth_range: Tuple[int, int] = (3, 10),
     limit: int = 50,
+    trace_summary_max_steps: int = 12,
 ) -> Generator[Dict[str, Any], None, None]:
     """
     Yield root->leaf paths within depth range.
@@ -111,7 +112,7 @@ def sample_composite_paths(
         if not payload_nodes:
             continue
         final = payload_nodes[-1]
-        trace_summary = summarize_trace(final.trace)
+        trace_summary = summarize_trace(final.trace, max_bullets=trace_summary_max_steps)
         yield {
             "node_ids": path,
             "nodes": payload_nodes,
@@ -156,6 +157,7 @@ def iter_atomic_edges(nodes: Dict[int, NodePayload], edges: List[Dict[str, Any]]
                 or action_desc,
                 "action_type": child.metadata.get("action_type"),
                 "selector": child.metadata.get("selector"),
+                "xpath": child.metadata.get("xpath"),
                 "target_url": child.metadata.get("target_url"),
                 "ax_id_parent": child.metadata.get("ax_id_parent") or child.metadata.get("ax_id"),
                 "ax_id": child.metadata.get("ax_id_parent") or child.metadata.get("ax_id"),

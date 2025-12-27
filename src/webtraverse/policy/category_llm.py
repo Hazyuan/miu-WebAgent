@@ -28,7 +28,10 @@ class CategoryLLMPolicy:
     openai_client: Optional[LLMClient] = None  # 可注入自定义 client
     prompt_builder: Optional[CategorySelectionPromptBuilder] = None
     input_mode: str = "axtree+actions"
+    allow_type_without_text: bool = False
+    default_type_text: str = "text"
     last_categories: Dict[int, str] = None  # idx -> category
+    last_values: Dict[int, str] = None  # idx -> text value for TYPE
     call_count: int = 0
     total_prompt_tokens: int = 0
     total_completion_tokens: int = 0
@@ -66,14 +69,38 @@ class CategoryLLMPolicy:
                 self.max_per_category,
             )
             raw = self._call_model(prompt_messages)
-            order_with_cat = self._parse_selection(raw, interactions)
+            order_with_cat, values_by_idx = self._parse_selection(raw, interactions)
             order = [idx for idx, _ in order_with_cat]
             self.last_categories = {idx: cat for idx, cat in order_with_cat}
+            self.last_values = values_by_idx
             logger.info("CategoryLLMPolicy parsed %d selections from LLM response", len(order))
         except Exception as exc:  # pragma: no cover - 网络/依赖等异常时回退
             logger.warning("CategoryLLMPolicy failed to use LLM response, fallback to heuristic: %s", exc)
             self.last_categories = {}
+            self.last_values = {}
             return interactions[: self.per_page]
+
+        if values_by_idx:
+            for idx, value in values_by_idx.items():
+                if not value:
+                    continue
+                if 0 <= idx < len(interactions):
+                    inter = interactions[idx]
+                    if inter.action_type == "type":
+                        inter.text_hint = value
+
+        if self.allow_type_without_text:
+            for inter in interactions:
+                if inter.action_type == "type" and not (inter.text_hint or "").strip():
+                    inter.text_hint = self._fallback_type_text(inter.description)
+
+        # Drop type actions that lack LLM-provided text.
+        if not self.allow_type_without_text:
+            order_with_cat = [
+                (idx, cat)
+                for idx, cat in order_with_cat
+                if not (0 <= idx < len(interactions) and interactions[idx].action_type == "type" and not interactions[idx].text_hint)
+            ]
 
         ranked = self._apply_order_with_weights(
             order_with_cat=order_with_cat,
@@ -81,8 +108,33 @@ class CategoryLLMPolicy:
             page_url=page_url,
             selection_context=selection_context,
         )
+        if ranked:
+            return ranked
+        if self.allow_type_without_text:
+            fallback = interactions
+        else:
+            fallback = [i for i in interactions if i.action_type != "type" or (i.text_hint or "").strip()]
+        return fallback[: self.per_page]
 
-        return ranked or interactions[: self.per_page]
+    def _fallback_type_text(self, description: str) -> str:
+        desc = (description or "").lower()
+        if "search" in desc:
+            return "search"
+        if "email" in desc:
+            return "user@example.com"
+        if "phone" in desc or "tel" in desc:
+            return "1234567890"
+        if "date" in desc:
+            return "2024-01-01"
+        if "qty" in desc or "quantity" in desc or "amount" in desc:
+            return "1"
+        if "name" in desc:
+            return "test"
+        if "price" in desc:
+            return "10"
+        if "sku" in desc:
+            return "SKU"
+        return self.default_type_text or "text"
 
     def _call_model(self, messages: list) -> str:
         """
@@ -133,17 +185,18 @@ class CategoryLLMPolicy:
             input_mode=input_mode,
         )
 
-    def _parse_selection(self, raw: str, interactions: List[Interaction]) -> List[Tuple[int, str]]:
+    def _parse_selection(self, raw: str, interactions: List[Interaction]) -> tuple[List[Tuple[int, str]], Dict[int, str]]:
         try:
             data = json.loads(raw)
         except json.JSONDecodeError:
-            return []
+            return [], {}
 
         selection = data.get("selection", [])
         order: List[Tuple[int, str]] = []
         seen = set()
         category_counts = {}
         id_to_idx: Dict[str, int] = {}
+        values_by_idx: Dict[int, str] = {}
         for idx, inter in enumerate(interactions):
             if inter.ax_id is not None and str(inter.ax_id) not in id_to_idx:
                 id_to_idx[str(inter.ax_id)] = idx
@@ -156,8 +209,10 @@ class CategoryLLMPolicy:
                 if category_counts.get(category, 0) >= self.max_per_category:
                     break
                 elem_id = None
+                elem_value = ""
                 if isinstance(elem, dict):
                     elem_id = elem.get("element_id") or elem.get("ax_id") or elem.get("id")
+                    elem_value = str(elem.get("value") or "")
                 else:
                     elem_id = elem
                 if elem_id is None:
@@ -168,6 +223,8 @@ class CategoryLLMPolicy:
                 order.append((idx, category))
                 seen.add(idx)
                 category_counts[category] = category_counts.get(category, 0) + 1
+                if elem_value:
+                    values_by_idx[idx] = elem_value
             idxs = item.get("indexes", []) or []
             for idx in idxs:
                 if category_counts.get(category, 0) >= self.max_per_category:
@@ -176,7 +233,7 @@ class CategoryLLMPolicy:
                     order.append((idx, category))
                     seen.add(idx)
                     category_counts[category] = category_counts.get(category, 0) + 1
-        return order
+        return order, values_by_idx
 
     def _apply_order_with_weights(
         self,
@@ -207,6 +264,8 @@ class CategoryLLMPolicy:
             if not (0 <= idx < len(interactions)):
                 continue
             inter = interactions[idx]
+            if inter.action_type == "type" and not (inter.text_hint or "").strip():
+                continue
             spec = ActionSpec.from_interaction(inter)
             h = (page_url or "", spec.to_edge_label())
             if h in unclickable:
@@ -228,6 +287,8 @@ class CategoryLLMPolicy:
         if len(ranked) < self.per_page:
             for inter in interactions:
                 if id(inter) in seen_ids:
+                    continue
+                if inter.action_type == "type" and not (inter.text_hint or "").strip():
                     continue
                 spec = ActionSpec.from_interaction(inter)
                 h = (page_url or "", spec.to_edge_label())

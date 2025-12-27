@@ -56,7 +56,7 @@ outputs/<run_id>/<stage_name>/
 - `fine_grained` 需要设置 `OPENAI_API_KEY`。
 
 ## 常用参数
-- `--driver`：`http` / `playwright` / `browsergym` / `scriptenv`
+- `--driver`：`scriptenv`
 - `--max-depth` / `--max-nodes` / `--per-page`
 - `--storage-state`：复用登录态（Playwright storage_state JSON）
 - `--dedup-mode`：`dom` / `url` / `both` / `axtree`
@@ -64,7 +64,8 @@ outputs/<run_id>/<stage_name>/
 
 ## 目录结构
 - `src/webtraverse/core/`：核心数据结构、去重、图模型
-- `src/webtraverse/drivers/`：浏览器/HTTP 驱动
+- `src/webtraverse/drivers/`：ScriptEnv 驱动
+- `src/webtraverse/legacy/`：历史驱动与旧抽取逻辑
 - `src/webtraverse/extractors/`：交互元素抽取
 - `src/webtraverse/policy/`：动作排序策略（含 LLM）
 - `src/webtraverse/pipeline/`：探索流程与分阶段执行
@@ -72,5 +73,4 @@ outputs/<run_id>/<stage_name>/
 - `src/webtraverse/prompts/`：Prompt 模板与管理
 
 ## 备注
-- BrowserGym 需本地环境准备，详见你的本地 BrowserGym 安装文档。
 - 如需图可视化，可使用 `src/webtraverse/scripts/visualize_graph.py` 输出 HTML。

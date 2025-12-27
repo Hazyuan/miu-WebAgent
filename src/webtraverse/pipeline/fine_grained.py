@@ -4,6 +4,7 @@ import json
 import logging
 import queue
 import threading
+import time
 from collections import defaultdict, deque
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -160,6 +161,7 @@ class FineGrainedExplorer(ReplayTreeExplorer):
         stay_on_page: bool = False,
         concurrency: int = 1,
         driver_factory: Optional[Callable[[], Any]] = None,
+        expected_node_dir: Optional[Path] = None,
     ):
         super().__init__(
             driver=driver,
@@ -178,6 +180,7 @@ class FineGrainedExplorer(ReplayTreeExplorer):
             stay_on_page=stay_on_page,
             concurrency=concurrency,
             driver_factory=driver_factory,
+            expected_node_dir=expected_node_dir,
         )
         self.per_node = per_node
         self.prompt_log_path = prompt_log_path
@@ -239,7 +242,9 @@ class FineGrainedExplorer(ReplayTreeExplorer):
                             continue
                         page_obs = self._restore_node(node, self.driver)
                         self.visit_counts[canonicalize_url(page_obs.url)] += 1
+                        persist_start = time.perf_counter()
                         self._artifact_writer.persist_node(node.node_id, node, page_obs)
+                        self._record_timing("persist.parent_snapshot", persist_start)
                         interactions = self._collect_interactions(node, page_obs)
                         if len(interactions) == 0:
                             self._dump_debug_html(node, page_obs)
@@ -300,6 +305,7 @@ class FineGrainedExplorer(ReplayTreeExplorer):
                         cost,
                     )
                 self._save_selection_state()
+                self._log_timing_summary()
         return graph
 
     def _explore_parallel_fine(self, graph: ReplayGraph, allowed_host: str, frontier_items: List[tuple[int, int]]) -> None:
@@ -312,6 +318,7 @@ class FineGrainedExplorer(ReplayTreeExplorer):
             return
 
         def worker():
+            logger.info("Worker started thread=%s", self._thread_label())
             driver = self._get_driver()
             while not self._stop_event.is_set():
                 try:
@@ -378,11 +385,12 @@ class FineGrainedExplorer(ReplayTreeExplorer):
                         pass
                 finally:
                     frontier.task_done()
+            logger.info("Worker exiting thread=%s", self._thread_label())
 
         workers = []
         try:
-            for _ in range(self.concurrency):
-                t = threading.Thread(target=worker, daemon=True)
+            for i in range(self.concurrency):
+                t = threading.Thread(target=worker, name=f"fine-worker-{i}", daemon=True)
                 t.start()
                 workers.append(t)
             frontier.join()
@@ -451,7 +459,9 @@ class FineGrainedExplorer(ReplayTreeExplorer):
         )
         self.state_index[state_id] = node_id
         self._record_url_state(url_node_id, state_id, node_id)
+        persist_start = time.perf_counter()
         self._artifact_writer.persist_node(node_id, graph.nodes[node_id], obs)
+        self._record_timing("persist.node", persist_start)
         self.stage_stats["new_nodes"] += 1
         return node_id
 
@@ -460,11 +470,21 @@ class FineGrainedExplorer(ReplayTreeExplorer):
             return None
         driver = driver or self.driver
         spec = ActionSpec.from_interaction(interaction)
+        if interaction.action_type == "type" and not (interaction.text_hint or "").strip():
+            logger.info(
+                "    Skipping type action without LLM text: desc=%s ax_id=%s",
+                getattr(interaction, "description", ""),
+                getattr(interaction, "ax_id", None),
+            )
+            return None
         target_host = urlparse(interaction.target_url or "").netloc if interaction.target_url else allowed_host
         if target_host and allowed_host and target_host != allowed_host:
             logger.info("    Skipping external target host=%s (base_host=%s)", target_host, allowed_host)
             return None
+        logger.info("  Action: %s -> %s thread=%s", spec.raw_description, spec.target_url, self._thread_label())
+        act_start = time.perf_counter()
         next_obs = driver.act(interaction, text_value=interaction.text_hint)
+        self._record_timing("driver.act", act_start)
         visited_host = urlparse(next_obs.url or "").netloc
         if visited_host and allowed_host and visited_host != allowed_host:
             logger.info("    Skipping external visited host=%s (base_host=%s)", visited_host, allowed_host)
@@ -477,7 +497,9 @@ class FineGrainedExplorer(ReplayTreeExplorer):
                 logger.info("    stay_on_page enabled; skip navigation from %s to %s", from_url, to_url)
                 self._mark_unclickable(node.url, interaction)
                 return None
+        fp_start = time.perf_counter()
         next_state_id = self._fingerprint_obs(next_obs)
+        self._record_timing("fingerprint", fp_start)
         if next_state_id == node.metadata.get("state_id"):
             with self._state_lock:
                 self.stage_stats["no_change_actions"] += 1
@@ -489,6 +511,8 @@ class FineGrainedExplorer(ReplayTreeExplorer):
                 "action_type": spec.action_type,
                 "ax_id": spec.ax_id,
                 "description": spec.raw_description or interaction.description or "",
+                "selector": interaction.selector,
+                "xpath": interaction.xpath,
                 "text_hint": spec.text_hint or interaction.text_hint,
                 "target_url": spec.target_url,
             }
@@ -509,6 +533,7 @@ class FineGrainedExplorer(ReplayTreeExplorer):
                     existing_node.metadata.setdefault("replay_actions", replay_actions)
                     existing_node.metadata.setdefault("replay_root_url", replay_root_url)
             else:
+                dedup_start = time.perf_counter()
                 if self.deduper.should_skip(next_obs.url, next_state_id):
                     should_skip = True
                 else:
@@ -516,50 +541,55 @@ class FineGrainedExplorer(ReplayTreeExplorer):
                         self._stop_event.set()
                         return None
                     self.deduper.mark(next_obs.url, next_state_id)
-                    child_trace = node.trace + [spec.raw_description or spec.label]
-                    child_id = graph.add_node(
-                        url=canonicalize_url(next_obs.url),
-                        dom_hash=next_state_id,
-                        depth=node.depth + 1,
-                        parent_id=node.node_id,
-                        action_from_parent=spec.to_edge_label(),
-                        storage_state=next_obs.storage_state,
-                        trace=child_trace,
-                        metadata={
+                self._record_timing("dedup", dedup_start)
+                child_trace = node.trace + [spec.raw_description or spec.label]
+                add_start = time.perf_counter()
+                child_id = graph.add_node(
+                    url=canonicalize_url(next_obs.url),
+                    dom_hash=next_state_id,
+                    depth=node.depth + 1,
+                    parent_id=node.node_id,
+                    action_from_parent=spec.to_edge_label(),
+                    storage_state=next_obs.storage_state,
+                    trace=child_trace,
+                    metadata={
+                        "selector": interaction.selector,
+                        "xpath": interaction.xpath,
+                        "action_type": spec.action_type,
+                        "target_url": spec.target_url,
+                        "ax_id_parent": spec.ax_id,
+                        "action_desc_parent": interaction.description or spec.raw_description,
+                        "action_template_parent": spec.to_template(),
+                        "ax_nodes_count": len(getattr(next_obs, "ax_nodes", []) or []),
+                        "state_id": next_state_id,
+                        "url_node_id": url_node_id,
+                        "seed": False,
+                        "origin": "fine_grained",
+                        "replay_actions": replay_actions,
+                        "replay_root_url": replay_root_url,
+                        "qa": [],
+                    },
+                )
+                self._record_timing("graph.add_node", add_start)
+                self.state_index[next_state_id] = child_id
+                try:
+                    edge = graph.edges[-1]
+                    edge.update(
+                        {
+                            "action_text": spec.raw_description,
+                            "ax_id": spec.ax_id,
                             "selector": interaction.selector,
-                            "action_type": spec.action_type,
+                            "xpath": interaction.xpath,
                             "target_url": spec.target_url,
-                            "ax_id_parent": spec.ax_id,
-                            "action_desc_parent": interaction.description or spec.raw_description,
-                            "action_template_parent": spec.to_template(),
-                            "ax_nodes_count": len(getattr(next_obs, "ax_nodes", []) or []),
-                            "state_id": next_state_id,
-                            "url_node_id": url_node_id,
-                            "seed": False,
-                            "origin": "fine_grained",
-                            "replay_actions": replay_actions,
-                            "replay_root_url": replay_root_url,
-                            "qa": [],
-                        },
+                        }
                     )
-                    self.state_index[next_state_id] = child_id
-                    try:
-                        edge = graph.edges[-1]
-                        edge.update(
-                            {
-                                "action_text": spec.raw_description,
-                                "ax_id": spec.ax_id,
-                                "selector": interaction.selector,
-                                "target_url": spec.target_url,
-                            }
-                        )
-                        edge_key = (edge.get("from", -1), edge.get("to", -1), edge.get("action") or "")
-                        self.edge_keys.add(edge_key)
-                    except Exception:
-                        pass
-                    self._record_url_state(url_node_id, next_state_id, child_id)
-                    self.stage_stats["new_nodes"] += 1
-                    self.stage_stats["new_edges"] += 1
+                    edge_key = (edge.get("from", -1), edge.get("to", -1), edge.get("action") or "")
+                    self.edge_keys.add(edge_key)
+                except Exception:
+                    pass
+                self._record_url_state(url_node_id, next_state_id, child_id)
+                self.stage_stats["new_nodes"] += 1
+                self.stage_stats["new_edges"] += 1
         if existing_id is not None:
             self._mark_explored(node.url, spec)
             return None
@@ -568,7 +598,9 @@ class FineGrainedExplorer(ReplayTreeExplorer):
             return None
         if child_id is None:
             return None
+        persist_start = time.perf_counter()
         self._artifact_writer.persist_node(child_id, graph.nodes[child_id], next_obs)
+        self._record_timing("persist.node", persist_start)
         self._mark_explored(node.url, spec)
         return child_id
 
@@ -614,6 +646,7 @@ class FineGrainedExplorer(ReplayTreeExplorer):
                 "action_text": spec.raw_description,
                 "ax_id": spec.ax_id,
                 "selector": interaction.selector,
+                "xpath": interaction.xpath,
                 "target_url": spec.target_url,
             }
         )
@@ -633,6 +666,7 @@ class FineGrainedExplorer(ReplayTreeExplorer):
                     "action_type": inter.action_type,
                     "description": inter.description,
                     "selector": inter.selector,
+                    "xpath": inter.xpath,
                     "target_url": inter.target_url,
                     "ax_id": inter.ax_id,
                 }

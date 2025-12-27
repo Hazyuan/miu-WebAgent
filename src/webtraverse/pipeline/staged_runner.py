@@ -291,11 +291,21 @@ class IterativeRunner:
             raise ValueError("Iterative run requires at least one stage.")
         if not explore_stages and task_stages:
             run_root = Path(run_cfg.get("output_root") or "outputs") / (run_cfg.get("run_id") or _default_run_id(""))
-            graph_path = Path(run_cfg.get("seed_graph") or run_root / "outward_graph.json")
+            seed_run_id = run_cfg.get("seed_run_id") or ""
+            seed_root = (Path(run_cfg.get("output_root") or "outputs") / seed_run_id) if seed_run_id else run_root
+            graph_path = Path(run_cfg.get("seed_graph") or seed_root / "outward_graph.json")
             if not graph_path.exists():
                 logger.warning("No exploration stages and graph %s missing; task_synthesis skipped.", graph_path)
                 return
-            node_dir = run_root / "node_library"
+            node_dir = Path(run_cfg.get("seed_node_dir") or seed_root / "node_library")
+            if not node_dir.exists():
+                near = graph_path.parent / "node_library"
+                if near.exists():
+                    node_dir = near
+                else:
+                    near = graph_path.parent.parent / "node_library"
+                    if near.exists():
+                        node_dir = near
             for stage in task_stages:
                 TaskSynthesisRunner(stage_cfg=stage, run_root=run_root, pm_shared=self.pm_shared, graph_path=graph_path, node_dir=node_dir).run()
             return
@@ -377,12 +387,11 @@ class IterativeRunner:
             category_input=base_policy_cfg.get("category_input", "axtree+actions"),
         ).build(prompt_manager=self.pm_shared)
         base_driver_conf = DriverConfig(
-            mode=base_driver_cfg.get("mode", "http"),
+            mode=base_driver_cfg.get("mode", "scriptenv"),
             storage_state=base_driver_cfg.get("storage_state"),
             timeout_ms=int(base_driver_cfg.get("timeout_ms", 30000)),
+            current_viewport_only=bool(base_driver_cfg.get("current_viewport_only", False)),
             include_url_in_axtree=bool(base_driver_cfg.get("include_url_in_axtree", False)),
-            post_action_poll_ms=int(base_driver_cfg.get("post_action_poll_ms", 400)),
-            post_action_max_polls=int(base_driver_cfg.get("post_action_max_polls", 3)),
         )
         base_driver_factory = lambda: base_driver_conf.build(base_url=base_stage_url, auth_dir=Path("auth"))
         base_driver_manager = None
@@ -420,12 +429,11 @@ class IterativeRunner:
                 category_input=fine_policy_cfg.get("category_input", "axtree+actions"),
             ).build(prompt_manager=self.pm_shared)
             fine_driver_conf = DriverConfig(
-                mode=fine_driver_cfg.get("mode", "http"),
+                mode=fine_driver_cfg.get("mode", "scriptenv"),
                 storage_state=fine_driver_cfg.get("storage_state"),
                 timeout_ms=int(fine_driver_cfg.get("timeout_ms", 30000)),
+                current_viewport_only=bool(fine_driver_cfg.get("current_viewport_only", False)),
                 include_url_in_axtree=bool(fine_driver_cfg.get("include_url_in_axtree", False)),
-                post_action_poll_ms=int(fine_driver_cfg.get("post_action_poll_ms", 400)),
-                post_action_max_polls=int(fine_driver_cfg.get("post_action_max_polls", 3)),
             )
             fine_driver_factory = lambda: fine_driver_conf.build(base_url=fine_stage_url, auth_dir=Path("auth"))
             fine_pool_size = int(fine_driver_cfg.get("pool_size", fine_explore_cfg.get("concurrency", 1)))
@@ -441,7 +449,16 @@ class IterativeRunner:
         base_deduper = Deduper(dedup_mode=base_explore.dedup_mode)
         fine_deduper = Deduper(dedup_mode=fine_explore_cfg.get("dedup_mode", "axtree")) if fine_stage else None
         graph: Optional[ReplayGraph] = None
-        start_graph_path = run_cfg.get("seed_graph") or fine_stage.get("seed_graph") or base_stage.get("seed_graph")
+        start_graph_path = (
+            run_cfg.get("seed_graph")
+            or (fine_stage.get("seed_graph") if fine_stage else None)
+            or base_stage.get("seed_graph")
+        )
+        expected_node_dir = None
+        if start_graph_path:
+            candidate = Path(start_graph_path).parent / "node_library"
+            if candidate.exists():
+                expected_node_dir = candidate
         if start_graph_path:
             try:
                 graph = ReplayGraph.from_dict(load_seed_graph(Path(start_graph_path)))
@@ -518,6 +535,7 @@ class IterativeRunner:
                     phase="base",
                     fingerprint_fn=base_fp_fn,
                     stay_on_page=False,
+                    expected_node_dir=expected_node_dir,
                 )
                 try:
                     if graph is None:
@@ -619,6 +637,7 @@ class IterativeRunner:
                     fingerprint_fn=fine_fp_fn,
                     stay_on_page=fine_stay_on_page,
                     concurrency=int(fine_explore_cfg.get("concurrency", 1)),
+                    expected_node_dir=expected_node_dir,
                 )
                 try:
                     graph = fine_explorer.explore_from_seeds(fine_stage_url, seeds, str(base_output_path), base_graph=graph)

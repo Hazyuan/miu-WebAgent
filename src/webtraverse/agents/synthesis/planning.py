@@ -13,7 +13,8 @@ def _default_plan_output(metadata: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "task": metadata.get("task") or "Unknown task",
         "global_plan": metadata.get("global_plan") or "",
-        "persona": metadata.get("persona") or "Neutral agent",
+        "role": metadata.get("role") or metadata.get("persona") or "Neutral role",
+        "persona": metadata.get("persona") or metadata.get("role") or "Neutral role",
         "is_success": metadata.get("is_success"),
         "provenance": metadata.get("provenance") or {},
     }
@@ -33,11 +34,11 @@ def _merge_plan(plan: Dict[str, Any], fallback: Dict[str, Any]) -> Dict[str, Any
 @dataclass
 class CompositePlanSynthesizer(BasePlanSynthesizer):
     """
-    Reverse-engineer task/persona/global plan from full trace + vibe hints.
+    Reverse-engineer task/role/global plan from full trace + role hints.
     """
 
     def run(self, trace_summary: str, metadata: Dict[str, Any]) -> Dict[str, Any]:
-        vibe = metadata.get("vibe") or {}
+        role_cfg = metadata.get("role_config") or metadata.get("vibe") or {}
         final_hint = metadata.get("final_hint") or ""
         fallback = _default_plan_output(metadata)
         if not self.prompt_builder:
@@ -46,7 +47,7 @@ class CompositePlanSynthesizer(BasePlanSynthesizer):
         messages = self.prompt_builder.build_messages(
             trace_summary=trace_summary,
             final_hint=final_hint,
-            vibe=vibe,
+            vibe=role_cfg,
             domain=metadata.get("domain") or "",
         )
         plan = self._chat_json(messages)
@@ -56,13 +57,15 @@ class CompositePlanSynthesizer(BasePlanSynthesizer):
 @dataclass
 class CompositeThoughtSynthesizer(BaseThoughtSynthesizer):
     """
-    Plan-aware reasoning for a single step given persona/task/global_plan.
+    Plan-aware reasoning for a single step given role/task/global_plan.
     """
 
     def run(self, plan_context: Dict[str, Any], obs: str, action: Dict[str, Any], history: List[Dict[str, Any]]) -> Dict[str, Any]:
         fallback = {
+            "current_plan": "",
             "current_plan_step": "",
             "observation_summary": "",
+            "reasoning": "",
             "thought": "",
             "low_level_instruction": "",
             "action": action,

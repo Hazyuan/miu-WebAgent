@@ -496,10 +496,22 @@ class TextObervationProcessor(ObservationProcessor):
             node_id_to_idx[node["nodeId"]] = idx
 
         obs_nodes_info = {}
+        id_map: dict[str, str] = {}
+        next_id = 1
 
-        def dfs(idx: int, obs_node_id: str, depth: int) -> str:
+        def _map_id(node_id: str) -> str:
+            nonlocal next_id
+            mapped = id_map.get(node_id)
+            if mapped is None:
+                mapped = str(next_id)
+                id_map[node_id] = mapped
+                next_id += 1
+            return mapped
+
+        def dfs(idx: int, depth: int) -> str:
             tree_str = ""
             node = accessibility_tree[idx]
+            obs_node_id = _map_id(node["nodeId"])
             indent = "\t" * depth
             valid_node = True
             try:
@@ -560,9 +572,7 @@ class TextObervationProcessor(ObservationProcessor):
                     continue
                 # mark this to save some tokens
                 child_depth = depth + 1 if valid_node else depth
-                child_str = dfs(
-                    node_id_to_idx[child_node_id], child_node_id, child_depth
-                )
+                child_str = dfs(node_id_to_idx[child_node_id], child_depth)
                 if child_str.strip():
                     if tree_str.strip():
                         tree_str += "\n"
@@ -570,7 +580,7 @@ class TextObervationProcessor(ObservationProcessor):
 
             return tree_str
 
-        tree_str = dfs(0, accessibility_tree[0]["nodeId"], 0)
+        tree_str = dfs(0, 0)
         return tree_str, obs_nodes_info
 
     @staticmethod

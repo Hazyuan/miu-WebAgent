@@ -50,6 +50,22 @@ class PromptManager:
             return path.read_text(encoding="utf-8")
         return None
 
+    def _load_site_guidance(self) -> Dict[str, Any]:
+        guidance_path = self.prompts_dir / "explore_guidance.json"
+        if not guidance_path.exists():
+            return {}
+        try:
+            data = json.loads(guidance_path.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        if self.site and self.site in data:
+            return data.get(self.site) or {}
+        if "default" in data:
+            return data.get("default") or {}
+        return {}
+
     def get_builder(self, name: str):
         override = self._override_for(name)
         if name == "qa_generation":
@@ -61,7 +77,8 @@ class PromptManager:
         if name == "page_tasks":
             return PageTasksPromptBuilder(system_override=override)
         if name == "category_selection":
-            return CategorySelectionPromptBuilder(system_override=override)
+            site_guidance = self._load_site_guidance()
+            return CategorySelectionPromptBuilder(system_override=override, site_guidance=site_guidance)
         if name == "plan_synthesis":
             return PlanSynthesisPromptBuilder(system_override=override)
         if name == "thought_synthesis":
