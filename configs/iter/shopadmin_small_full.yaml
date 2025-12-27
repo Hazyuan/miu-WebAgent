@@ -1,0 +1,131 @@
+run:
+  run_id: "shopadmin_small_full"
+  base_url: "http://52.15.66.76:7780/admin"
+  output_root: outputs
+  iterations: 1
+  max_total_nodes: 80
+  respect_stage_order: true
+
+  driver:
+    mode: scriptenv
+    storage_state: null
+    timeout_ms: 90000
+    pool_size: 6
+    warmup_pool: false
+
+  prompts:
+    prompts_dir: src/webtraverse/prompts/templates
+    prompt_overrides: null
+    prompt_site: null
+
+  annotate:
+    enabled: true
+    qa_enabled: false
+    page_tasks_enabled: true
+    action_semantic_enabled: false
+    model: gpt-4o-mini
+
+  stages:
+    - name: fine_grained
+      seed_selector: prev_base_new
+      seed_limit: 24
+      explore:
+        max_depth: 2
+        max_nodes: 20
+        per_node: 8
+        dedup_mode: axtree
+        stay_on_page: true
+        concurrency: 3
+      policy:
+        name: llm_action
+        model: gpt-4o-mini
+        max_per_category: 4
+        category_input: actions_only
+
+    - name: base
+      seed_selector: fine_new_all
+      seed_limit: 24
+      explore:
+        max_depth: 4
+        max_nodes: 20
+        per_page: 8
+        dedup_mode: both
+        concurrency: 3
+      policy:
+        name: llm_action
+        model: gpt-4o-mini
+        max_per_category: 4
+        category_input: actions_only
+
+    - name: task_composite
+      kind: task_synthesis
+      plan_agent: "webtraverse.agents.synthesis.planning.CompositePlanSynthesizer"
+      thought_agent: "webtraverse.agents.synthesis.planning.CompositeThoughtSynthesizer"
+      agent_config:
+        domain: "shopping_admin"
+        depth_range: [3, 6]
+        history_len: 2
+        axtree_limit: 13000
+        role_config: "configs/vibe_config.json"
+        model: "gpt-4o-mini"
+      sampler:
+        mode: composite
+        traj_limit: 5
+        trace_summary_max_steps: 12
+      prompts:
+        prompts_dir: src/webtraverse/prompts/templates
+
+    - name: task_atomic_scroll
+      kind: task_synthesis
+      atomic_agent: "webtraverse.agents.synthesis.atomic.AtomicSynthesizer"
+      agent_config:
+        domain: "shopping_admin"
+        history_len: 0
+        axtree_limit: 16000
+        role_config: "configs/vibe_config.json"
+        model: "gpt-4o-mini"
+      sampler:
+        mode: atomic_scroll
+        scroll_limit: 5
+        scroll_min_lines: 160
+        scroll_head_lines: 40
+        scroll_tail_lines: 40
+        scroll_direction: down
+      prompts:
+        prompts_dir: src/webtraverse/prompts/templates
+
+    - name: task_atomic_stop
+      kind: task_synthesis
+      atomic_agent: "webtraverse.agents.synthesis.atomic.AtomicSynthesizer"
+      agent_config:
+        domain: "shopping_admin"
+        history_len: 0
+        axtree_limit: 16000
+        role_config: "configs/vibe_config.json"
+        model: "gpt-4o-mini"
+      sampler:
+        mode: atomic_stop
+        qa_limit: 5
+        qa_per_node: 1
+      prompts:
+        prompts_dir: src/webtraverse/prompts/templates
+
+    - name: task_atomic_type
+      kind: task_synthesis
+      atomic_agent: "webtraverse.agents.synthesis.atomic.AtomicSynthesizer"
+      agent_config:
+        domain: "shopping_admin"
+        history_len: 0
+        axtree_limit: 16000
+        role_config: "configs/vibe_config.json"
+        model: "gpt-4o-mini"
+      sampler:
+        mode: atomic_type
+        type_limit: 5
+        type_per_node: 1
+        type_value_mode: llm
+        type_value_model: gpt-4o-mini
+        type_value_context_lines: 20
+        type_press_enter_after: "0"
+      prompts:
+        prompts_dir: src/webtraverse/prompts/templates

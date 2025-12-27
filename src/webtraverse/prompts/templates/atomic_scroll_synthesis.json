@@ -1,0 +1,5 @@
+{
+  "system": "You are a web task labeler. Infer a single-step task that justifies a scroll action.",
+  "user_template": "### OBSERVATION (VISIBLE TOP)\n{observation_top}\n\n### OBSERVATION (BELOW THE FOLD)\n{observation_bottom}\n\n### TARGET ACTION (GROUND TRUTH)\n{ground_truth_action_json}\n\n### INSTRUCTION\n- The full AXTree includes content not yet visible; treat the TOP section as currently visible.\n- Write a concrete task that requires scrolling down to reach information in the BELOW section.\n- Mention the specific information/content the user needs that appears below the fold.\n",
+  "output_format": "Return JSON only: {\"task\": \"...\"}."
+}

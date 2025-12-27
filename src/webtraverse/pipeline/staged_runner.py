@@ -410,6 +410,9 @@ class IterativeRunner:
             prompt_site=prompts_cfg.get("prompt_site"),
             model=annotate_cfg.get("model"),
             fallback_model=base_policy_cfg.get("model", "gpt-4o-mini"),
+            qa_enabled=bool(annotate_cfg.get("qa_enabled", False)),
+            page_tasks_enabled=bool(annotate_cfg.get("page_tasks_enabled", True)),
+            action_semantic_enabled=bool(annotate_cfg.get("action_semantic_enabled", True)),
         ).build()
 
         fine_explore_cfg = fine_stage.get("explore", {}) if fine_stage else {}

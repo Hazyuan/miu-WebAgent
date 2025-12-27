@@ -1,0 +1,22 @@
+run:
+  output_root: outputs/agentoccam_gpt5_atomic_edge
+  run_id: null
+  seed_graph: null
+  seed_node_dir: null
+  base_url: ""
+  stages:
+    - name: task_atomic_edge
+      kind: task_synthesis
+      atomic_agent: "webtraverse.agents.synthesis.atomic.AtomicSynthesizer"
+      atomic_prompt: "atomic_synthesis"
+      agent_config:
+        domain: "default"
+        history_len: 0
+        axtree_limit: 16000
+        role_config: "/home/heziyuan/project/miu-WebAgent/configs/vibe_config.json"
+        model: "gpt-4o-mini"
+      sampler:
+        mode: atomic
+      prompts:
+        prompts_dir: /home/heziyuan/project/miu-WebAgent/src/webtraverse/prompts/templates
+        sft_templates: /home/heziyuan/project/miu-WebAgent/src/webtraverse/prompts/templates/sft_templates.json

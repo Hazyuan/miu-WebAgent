@@ -242,6 +242,8 @@ _ACTION_WRAP_RE = re.compile(r"```(.*?)```", re.DOTALL)
 _TYPE_STR_RE = re.compile(r"^type\s*\[(.*?)\]\s*\[(.*?)\](?:\s*\[(.*?)\])?\s*$", re.IGNORECASE)
 _ACTION_STR_RE = re.compile(r"^(click|hover|press|scroll|goto|stop)\s*\[(.*?)\]\s*$", re.IGNORECASE)
 _OBS_LINE_RE = re.compile(r"^\[(\d+)\]\s+([A-Za-z]+)\s+")
+_LABEL_RE = re.compile(r"['\"]([^'\"]+)['\"]")
+_INPUT_ROLES = {"textbox", "searchbox", "combobox", "spinbutton", "textarea"}
 
 
 def _action_type_from_action(action: Dict[str, Any]) -> str:
@@ -289,6 +291,330 @@ def _score_path_for_action_types(path_payload: Dict[str, Any], prefer_set: set[s
         if str(action_type).lower() in prefer_set:
             score += 1
     return score
+
+
+def _extract_label_from_obs_line(line: str) -> str:
+    match = _LABEL_RE.search(line)
+    if match:
+        return (match.group(1) or "").strip()
+    return ""
+
+
+def _history_from_action(action: Dict[str, Any]) -> str:
+    action_str = _action_to_string(action or {})
+    desc = _clean_action_desc(action.get("action_desc_parent") or action.get("action_desc") or "")
+    if desc:
+        return f"{action_str} | text={desc}"
+    return action_str
+
+
+def _history_from_meta(meta: Optional[Dict[str, Any]]) -> str:
+    if not meta:
+        return ""
+    action = {
+        "action_template_parent": meta.get("action_template_parent") or meta.get("action_template") or "",
+        "action_desc_parent": meta.get("action_desc_parent") or meta.get("action_desc") or "",
+        "action_template": meta.get("action_template_parent") or meta.get("action_template") or "",
+        "action_desc": meta.get("action_desc_parent") or meta.get("action_desc") or "",
+    }
+    return _history_from_action(action)
+
+
+def _sanitize_action_value(value: str, max_len: int = 160) -> str:
+    cleaned = _sanitize_type_value(value)
+    if max_len and len(cleaned) > max_len:
+        cleaned = cleaned[:max_len].rstrip()
+    return cleaned
+
+
+def _scroll_objective_from_lines(lines: List[str]) -> str:
+    for line in lines:
+        label = _extract_label_from_obs_line(line)
+        if label:
+            return f"Scroll down to find {label}"
+    return "Scroll down to find information below"
+
+
+def _sample_stop_payloads(
+    nodes: Dict[int, Any],
+    limit: Optional[int],
+    qa_per_node: int,
+) -> List[Dict[str, Any]]:
+    payloads: List[Dict[str, Any]] = []
+    per_node = max(1, int(qa_per_node or 1))
+    for node_id in sorted(nodes.keys()):
+        node = nodes[node_id]
+        meta = getattr(node, "metadata", {}) or {}
+        pairs = _extract_page_qa(meta)
+        if not pairs:
+            continue
+        for pair in pairs[:per_node]:
+            question = pair["q"]
+            answer = _sanitize_action_value(pair["a"])
+            if not question or not answer:
+                continue
+            action_template = f"stop [{answer}]"
+            action = {
+                "action_type": "stop",
+                "answer": answer,
+                "action_template_parent": action_template,
+                "action_template": action_template,
+            }
+            payloads.append(
+                {
+                    "parent": node,
+                    "child": node,
+                    "action": action,
+                    "objective": question,
+                    "meta": {"qa_question": question, "qa_answer": answer},
+                }
+            )
+            if limit and len(payloads) >= limit:
+                return payloads
+    return payloads
+
+
+def _sample_type_payloads(
+    nodes: Dict[int, Any],
+    limit: Optional[int],
+    per_node_limit: int,
+    value_mode: str,
+    value_model: str,
+    value_client: Optional[LLMClient],
+    context_lines: int,
+    press_enter_default: str,
+) -> List[Dict[str, Any]]:
+    payloads: List[Dict[str, Any]] = []
+    per_node = max(1, int(per_node_limit or 1))
+    ctx_lines = max(0, int(context_lines or 0))
+    for node_id in sorted(nodes.keys()):
+        node = nodes[node_id]
+        obs = node.ax_tree_text or node.html or ""
+        if not obs:
+            continue
+        lines = obs.splitlines()
+        candidates = _extract_input_candidates(obs)
+        if not candidates:
+            continue
+        for cand in candidates[:per_node]:
+            label = cand.get("label") or ""
+            role = cand.get("role") or ""
+            ax_id = cand.get("ax_id") or ""
+            if not ax_id:
+                continue
+            value = ""
+            if value_mode == "llm":
+                line_idx = int(cand.get("line_index", 0) or 0)
+                if ctx_lines > 0:
+                    start = max(0, line_idx - ctx_lines)
+                    end = min(len(lines), line_idx + ctx_lines + 1)
+                    context = "\n".join(lines[start:end])
+                else:
+                    context = "\n".join(lines[:120])
+                value = _generate_type_value_llm(
+                    url=node.url,
+                    field_label=label,
+                    field_role=role,
+                    context=context,
+                    model=value_model,
+                    llm_client=value_client,
+                )
+            if not value:
+                value = _heuristic_type_value(label, role)
+            value = _sanitize_action_value(value, max_len=80)
+            if not value:
+                continue
+            press_enter = "1" if role == "searchbox" else press_enter_default
+            action_template = f"type [{ax_id}] [{value}] [{press_enter}]"
+            action = {
+                "action_type": "type",
+                "action_template_parent": action_template,
+                "action_template": action_template,
+                "ax_id_parent": ax_id,
+                "ax_id": ax_id,
+                "text_hint": value,
+                "press_enter_after": press_enter,
+                "action_desc_parent": label,
+                "action_desc": label,
+            }
+            objective = f"Enter \"{value}\" into \"{label}\"" if label else "Enter text into the field"
+            payloads.append(
+                {
+                    "parent": node,
+                    "child": node,
+                    "action": action,
+                    "objective": objective,
+                    "meta": {
+                        "field_id": ax_id,
+                        "field_role": role,
+                        "field_label": label,
+                        "field_value": value,
+                    },
+                }
+            )
+            if limit and len(payloads) >= limit:
+                return payloads
+    return payloads
+
+
+def _sample_scroll_payloads(
+    nodes: Dict[int, Any],
+    limit: Optional[int],
+    min_lines: int,
+    head_lines: int,
+    tail_lines: int,
+    direction: str,
+) -> List[Dict[str, Any]]:
+    payloads: List[Dict[str, Any]] = []
+    min_lines = max(1, int(min_lines or 0))
+    head_lines = max(0, int(head_lines or 0))
+    tail_lines = max(0, int(tail_lines or 0))
+    scroll_dir = (direction or "down").strip() or "down"
+    for node_id in sorted(nodes.keys()):
+        node = nodes[node_id]
+        obs = node.ax_tree_text or node.html or ""
+        if not obs:
+            continue
+        lines = obs.splitlines()
+        if min_lines and len(lines) < min_lines:
+            continue
+        top = "\n".join(lines[:head_lines]) if head_lines else ""
+        bottom_lines = lines[-tail_lines:] if tail_lines else []
+        bottom = "\n".join(bottom_lines)
+        if not bottom or bottom == top:
+            continue
+        action_template = f"scroll [{scroll_dir}]"
+        action = {
+            "action_type": "scroll",
+            "direction": scroll_dir,
+            "action_template_parent": action_template,
+            "action_template": action_template,
+        }
+        objective = _scroll_objective_from_lines(bottom_lines)
+        payloads.append(
+            {
+                "parent": node,
+                "child": node,
+                "action": action,
+                "objective": objective,
+                "meta": {
+                    "observation_top": top,
+                    "observation_bottom": bottom,
+                    "obs_head_lines": head_lines,
+                    "obs_tail_lines": tail_lines,
+                },
+            }
+        )
+        if limit and len(payloads) >= limit:
+            return payloads
+    return payloads
+
+
+def _extract_input_candidates(obs: str) -> List[Dict[str, Any]]:
+    candidates: List[Dict[str, Any]] = []
+    if not obs:
+        return candidates
+    for idx, line in enumerate(obs.splitlines()):
+        normalized = line.replace("\\t", "\t").strip()
+        match = _OBS_LINE_RE.match(normalized)
+        if not match:
+            continue
+        ax_id, role = match.group(1), match.group(2).lower()
+        if role not in _INPUT_ROLES:
+            continue
+        label = _extract_label_from_obs_line(normalized)
+        candidates.append(
+            {
+                "ax_id": ax_id,
+                "role": role,
+                "label": label,
+                "line": normalized,
+                "line_index": idx,
+            }
+        )
+    return candidates
+
+
+def _coerce_qa_list(payload: Any) -> List[Dict[str, str]]:
+    if not payload:
+        return []
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except Exception:
+            return []
+    if isinstance(payload, dict):
+        if payload.get("qa") is not None:
+            payload = payload.get("qa")
+        elif payload.get("page_qa") is not None:
+            payload = payload.get("page_qa")
+    if not isinstance(payload, list):
+        return []
+    pairs: List[Dict[str, str]] = []
+    for item in payload:
+        q = a = ""
+        if isinstance(item, dict):
+            q = item.get("q") or item.get("question") or ""
+            a = item.get("a") or item.get("answer") or ""
+        elif isinstance(item, (list, tuple)) and len(item) >= 2:
+            q, a = item[0], item[1]
+        if not q or not a:
+            continue
+        pairs.append({"q": str(q).strip(), "a": str(a).strip()})
+    return pairs
+
+
+def _extract_page_qa(meta: Dict[str, Any]) -> List[Dict[str, str]]:
+    pairs: List[Dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for source in ("page_tasks", "page_qa", "qa"):
+        payload = meta.get(source)
+        if source == "page_tasks" and isinstance(payload, dict):
+            payload = payload.get("page_qa") or payload.get("qa")
+        for pair in _coerce_qa_list(payload):
+            key = (pair["q"].lower(), pair["a"].lower())
+            if key in seen:
+                continue
+            seen.add(key)
+            pairs.append(pair)
+    return pairs
+
+
+def _heuristic_type_value(label: str, role: str) -> str:
+    norm = (label or "").lower()
+    if "email" in norm:
+        return "user@example.com"
+    if "phone" in norm or "mobile" in norm:
+        return "555-0100"
+    if "name" in norm:
+        return "Alex Chen"
+    if "search" in norm or "keyword" in norm or "query" in norm:
+        return "order status"
+    if "sku" in norm:
+        return "SKU-1001"
+    if "price" in norm or "amount" in norm:
+        return "99.99"
+    if "qty" in norm or "quantity" in norm:
+        return "2"
+    if "date" in norm:
+        return "2025-01-15"
+    if "zip" in norm or "postal" in norm:
+        return "12345"
+    if "city" in norm:
+        return "New York"
+    if "state" in norm:
+        return "CA"
+    if "country" in norm:
+        return "United States"
+    if role in {"searchbox", "textbox"}:
+        return "test"
+    return "sample"
+
+
+def _sanitize_type_value(value: str) -> str:
+    text = (value or "").strip().replace("\n", " ")
+    text = text.replace("[", "(").replace("]", ")").replace("```", "")
+    return " ".join(text.split())
 
 
 def _clean_action_desc(text: str) -> str:
@@ -491,6 +817,43 @@ def _repair_action_with_llm(
     return None
 
 
+def _generate_type_value_llm(
+    url: str,
+    field_label: str,
+    field_role: str,
+    context: str,
+    model: str,
+    llm_client: Optional[LLMClient] = None,
+) -> str:
+    if not model:
+        return ""
+    client = llm_client or LLMClient(model=model)
+    system = (
+        "You generate a short, realistic input value for a web form field. "
+        "Return JSON only: {\"value\": \"...\", \"press_enter_after\": 0/1}."
+    )
+    user = (
+        f"URL:\n{url}\n\n"
+        f"FIELD LABEL:\n{field_label or '(none)'}\n\n"
+        f"FIELD ROLE:\n{field_role or '(none)'}\n\n"
+        f"CONTEXT:\n{context or '(none)'}\n"
+    )
+    raw = client.chat(
+        [
+            {"role": "system", "content": [{"type": "text", "text": system}]},
+            {"role": "user", "content": [{"type": "text", "text": user}]},
+        ],
+        response_format={"type": "json_object"},
+        caller="TypeValue",
+    )
+    try:
+        payload = json.loads(raw or "{}")
+    except Exception:
+        return ""
+    value = payload.get("value") or ""
+    return _sanitize_type_value(str(value))
+
+
 def _maybe_repair_action(
     action: Dict[str, Any],
     obs: str,
@@ -579,6 +942,41 @@ def _ensure_plan_intent(global_plan: str, role: Optional[str], task: Optional[st
     if plan:
         return f"{prefix} {plan}"
     return prefix
+
+
+def _extract_plan_pool(plan_ctx: Dict[str, Any]) -> List[Dict[str, Any]]:
+    raw_pool: Any = plan_ctx.get("plan_pool")
+    if isinstance(raw_pool, str):
+        try:
+            parsed = json.loads(raw_pool)
+        except Exception:
+            parsed = None
+        if isinstance(parsed, dict) and isinstance(parsed.get("plan_pool"), list):
+            raw_pool = parsed.get("plan_pool")
+        elif isinstance(parsed, list):
+            raw_pool = parsed
+    if not isinstance(raw_pool, list) or not raw_pool:
+        return [plan_ctx]
+    pool: List[Dict[str, Any]] = []
+    for item in raw_pool:
+        if not isinstance(item, dict):
+            continue
+        candidate = dict(item)
+        if not candidate.get("task"):
+            candidate["task"] = plan_ctx.get("task") or ""
+        if not candidate.get("role"):
+            candidate["role"] = plan_ctx.get("role") or ""
+        if not candidate.get("persona") and plan_ctx.get("persona"):
+            candidate["persona"] = plan_ctx.get("persona")
+        if candidate.get("global_plan") is None:
+            candidate["global_plan"] = plan_ctx.get("global_plan") or ""
+        if "is_success" not in candidate:
+            candidate["is_success"] = plan_ctx.get("is_success")
+        global_plan = candidate.get("global_plan")
+        if isinstance(global_plan, list):
+            candidate["global_plan"] = "\n".join(str(step) for step in global_plan if step is not None)
+        pool.append(candidate)
+    return pool or [plan_ctx]
 
 
 def _derive_objective(action: Dict[str, Any], parent, child) -> str:
@@ -704,6 +1102,12 @@ class TaskSynthesisRunner:
         sampler_cfg = self.stage_cfg.get("sampler") or {}
         agent_cfg = self.stage_cfg.get("agent_config") or {}
         mode = (sampler_cfg.get("mode") or "composite").lower()
+        atomic_mode = None
+        if mode == "atomic":
+            atomic_mode = "edge"
+        elif mode.startswith("atomic_"):
+            atomic_mode = mode.split("atomic_", 1)[-1] or "edge"
+        is_atomic = atomic_mode is not None
         prompt_manager = _build_prompt_manager(prompts_cfg, self.pm_shared)
         plan_agent = None
         thought_agent = None
@@ -724,7 +1128,7 @@ class TaskSynthesisRunner:
             if repair_client is None:
                 repair_client = LLMClient(model=repair_model)
             return repair_client
-        if mode != "atomic":
+        if not is_atomic:
             plan_cls = self.stage_cfg.get("plan_agent") or "webtraverse.agents.synthesis.planning.CompositePlanSynthesizer"
             thought_cls = self.stage_cfg.get("thought_agent") or "webtraverse.agents.synthesis.planning.CompositeThoughtSynthesizer"
             plan_prompt_name = self.stage_cfg.get("plan_prompt") or "plan_synthesis"
@@ -734,9 +1138,18 @@ class TaskSynthesisRunner:
             plan_agent = _import_from_path(plan_cls)(config=agent_cfg, prompt_builder=plan_builder)
             thought_agent = _import_from_path(thought_cls)(config=agent_cfg, prompt_builder=thought_builder)
         atomic_agent = None
-        if mode == "atomic":
+        if is_atomic:
             atomic_cls = self.stage_cfg.get("atomic_agent") or "webtraverse.agents.synthesis.atomic.AtomicSynthesizer"
-            atomic_prompt = self.stage_cfg.get("atomic_prompt") or "atomic_synthesis"
+            atomic_prompt = self.stage_cfg.get("atomic_prompt")
+            if not atomic_prompt:
+                if atomic_mode in {"scroll"}:
+                    atomic_prompt = "atomic_scroll_synthesis"
+                elif atomic_mode in {"stop", "qa"}:
+                    atomic_prompt = "atomic_stop_synthesis"
+                elif atomic_mode in {"type"}:
+                    atomic_prompt = "atomic_type_synthesis"
+                else:
+                    atomic_prompt = "atomic_synthesis"
             atomic_builder = prompt_manager.get_builder(atomic_prompt) if prompt_manager else None
             atomic_agent = _import_from_path(atomic_cls)(config=agent_cfg, prompt_builder=atomic_builder)
 
@@ -773,6 +1186,16 @@ class TaskSynthesisRunner:
             "thought_agent": _usage_snapshot(thought_agent),
             "atomic_agent": _usage_snapshot(atomic_agent),
         }
+        type_value_mode = (sampler_cfg.get("type_value_mode") or agent_cfg.get("type_value_mode") or "heuristic").lower()
+        type_value_model = (
+            sampler_cfg.get("type_value_model")
+            or agent_cfg.get("type_value_model")
+            or agent_cfg.get("model")
+            or ""
+        )
+        type_value_client: Optional[LLMClient] = None
+        if agent_cfg.get("dry_run"):
+            type_value_mode = "heuristic"
 
         plan_rows: List[Dict[str, Any]] = []
         step_rows: List[Dict[str, Any]] = []
@@ -782,17 +1205,87 @@ class TaskSynthesisRunner:
         if self.stage_cfg.get("sft_template") or prompts_cfg.get("sft_template"):
             logger.warning("Legacy sft_template is deprecated and ignored; use sft_templates (ShareGPT) only.")
 
-        if mode == "atomic":
+        if is_atomic:
             edge_limit = sampler_cfg.get("edge_limit")
-            prefer_action_types = sampler_cfg.get("prefer_action_types") or []
-            edge_scan_limit = sampler_cfg.get("edge_scan_limit")
-            atomic_payloads = _sample_atomic_payloads(
-                nodes,
-                graph["edges"],
-                limit=edge_limit,
-                prefer_action_types=prefer_action_types,
-                scan_limit=edge_scan_limit,
-            )
+            atomic_payloads: List[Dict[str, Any]] = []
+            mode_label = "atomic" if atomic_mode == "edge" else f"atomic_{atomic_mode}"
+            if atomic_mode == "edge":
+                prefer_action_types = sampler_cfg.get("prefer_action_types") or []
+                edge_scan_limit = sampler_cfg.get("edge_scan_limit")
+                atomic_payloads = _sample_atomic_payloads(
+                    nodes,
+                    graph["edges"],
+                    limit=edge_limit,
+                    prefer_action_types=prefer_action_types,
+                    scan_limit=edge_scan_limit,
+                )
+            elif atomic_mode in {"stop", "qa"}:
+                qa_limit = sampler_cfg.get("qa_limit") or sampler_cfg.get("stop_limit") or edge_limit
+                qa_per_node = sampler_cfg.get("qa_per_node") or 1
+                atomic_payloads = _sample_stop_payloads(
+                    nodes,
+                    limit=qa_limit,
+                    qa_per_node=qa_per_node,
+                )
+            elif atomic_mode == "type":
+                type_limit = sampler_cfg.get("type_limit") or edge_limit
+                type_per_node = sampler_cfg.get("type_per_node") or 1
+                type_value_mode = (sampler_cfg.get("type_value_mode") or "").lower()
+                type_value_model = (
+                    sampler_cfg.get("type_value_model")
+                    or agent_cfg.get("type_value_model")
+                    or agent_cfg.get("model")
+                    or ""
+                )
+                if type_value_mode not in {"llm", "heuristic"}:
+                    type_value_mode = "llm" if type_value_model else "heuristic"
+                type_context_lines = sampler_cfg.get("type_value_context_lines") or 20
+                type_press_enter = str(sampler_cfg.get("type_press_enter_after") or "0")
+                type_value_client: Optional[LLMClient] = None
+
+                def _get_type_value_client() -> Optional[LLMClient]:
+                    nonlocal type_value_client
+                    if type_value_mode != "llm" or not type_value_model:
+                        return None
+                    if type_value_client is None:
+                        type_value_client = LLMClient(model=type_value_model)
+                    return type_value_client
+
+                atomic_payloads = _sample_type_payloads(
+                    nodes,
+                    limit=type_limit,
+                    per_node_limit=type_per_node,
+                    value_mode=type_value_mode,
+                    value_model=type_value_model,
+                    value_client=_get_type_value_client(),
+                    context_lines=type_context_lines,
+                    press_enter_default=type_press_enter,
+                )
+            elif atomic_mode == "scroll":
+                scroll_limit = sampler_cfg.get("scroll_limit") or edge_limit
+                scroll_min_lines = sampler_cfg.get("scroll_min_lines") or 160
+                scroll_head_lines = sampler_cfg.get("scroll_head_lines") or 50
+                scroll_tail_lines = sampler_cfg.get("scroll_tail_lines") or 50
+                scroll_direction = sampler_cfg.get("scroll_direction") or "down"
+                atomic_payloads = _sample_scroll_payloads(
+                    nodes,
+                    limit=scroll_limit,
+                    min_lines=scroll_min_lines,
+                    head_lines=scroll_head_lines,
+                    tail_lines=scroll_tail_lines,
+                    direction=scroll_direction,
+                )
+            else:
+                logger.warning("Unknown atomic mode '%s'; falling back to edge sampling.", atomic_mode)
+                atomic_payloads = _sample_atomic_payloads(
+                    nodes,
+                    graph["edges"],
+                    limit=edge_limit,
+                    prefer_action_types=[],
+                    scan_limit=None,
+                )
+            if not atomic_payloads:
+                logger.warning("No atomic payloads available for mode '%s'.", atomic_mode)
             for idx, payload in enumerate(atomic_payloads):
                 parent = payload["parent"]
                 child = payload["child"]
@@ -825,20 +1318,18 @@ class TaskSynthesisRunner:
                         "Atomic action invalid after repair (edge=%s); keeping repaired action.",
                         idx,
                     )
-                objective = _derive_objective(repaired_action, parent, child)
+                objective = payload.get("objective") or _derive_objective(repaired_action, parent, child)
                 meta = {
                     "objective": objective,
                     "url": parent.url,
-                    "previous_action": (
-                        parent.metadata.get("action_template_parent")
-                        if hasattr(parent, "metadata")
-                        else ""
-                    )
-                    or (parent.metadata.get("action_template") if hasattr(parent, "metadata") else ""),
+                    "previous_action": _history_from_meta(parent.metadata if hasattr(parent, "metadata") else {}),
                     "role_config": role_cfg,
                     "domain": domain,
                     "provenance": {"edge_index": idx},
                 }
+                extra_meta = payload.get("meta") or {}
+                if isinstance(extra_meta, dict):
+                    meta.update(extra_meta)
                 history = []
                 atomic_result = atomic_agent.run(obs=obs, action=repaired_action, history=history, metadata=meta) if atomic_agent else {}
                 if atomic_agent:
@@ -861,27 +1352,22 @@ class TaskSynthesisRunner:
                     objective,
                 )
                 reasoning_text = _pick_text(atomic_result.get("reasoning"), atomic_result.get("thought"))
-                plan_id = f"atomic-{idx}"
+                plan_id = f"{mode_label}-{idx}"
+                node_ids = [parent.node_id] if parent.node_id == child.node_id else [parent.node_id, child.node_id]
                 plan_row = {
                     "plan_id": plan_id,
-                    "mode": "atomic",
+                    "mode": mode_label,
                     "task": task_text,
                     "role": role_text,
                     "persona": role_text,
                     "global_plan": "",
                     "is_success": atomic_result.get("is_success"),
-                    "node_ids": [parent.node_id, child.node_id],
+                    "node_ids": node_ids,
                     "provenance": {"edge_index": idx},
                 }
                 action_gt = repaired_action or {}
                 action_str = _action_to_string(action_gt)
-                previous_action = (
-                    parent.metadata.get("action_template_parent")
-                    or parent.metadata.get("action_desc_parent")
-                    or parent.metadata.get("action_template")
-                    or parent.metadata.get("action_desc")
-                    or ""
-                ) if hasattr(parent, "metadata") else ""
+                previous_action = _history_from_meta(parent.metadata if hasattr(parent, "metadata") else {})
                 step_row = {
                     "plan_id": plan_id,
                     "step_index": 0,
@@ -903,14 +1389,14 @@ class TaskSynthesisRunner:
                 trace_rows.append({"plan": plan_row, "frame": step_row})
                 trajectory = TaskTrajectory(
                     record_id=plan_id,
-                    mode="atomic",
+                    mode=mode_label,
                     domain=domain,
                     role=role_text,
                     task=task_text,
                     global_plan="",
                     trace_summary="",
                     final_hint="",
-                    node_ids=[parent.node_id, child.node_id],
+                    node_ids=node_ids,
                     provenance={"edge_index": idx},
                 )
                 trajectory.add_step(
@@ -983,6 +1469,7 @@ class TaskSynthesisRunner:
                     "domain": domain,
                     "provenance": {"node_ids": path_payload["node_ids"], "traj_index": traj_idx},
                     "final_hint": path_payload.get("final_hint", ""),
+                    "plan_pool_size": int(agent_cfg.get("plan_pool_size") or 1),
                 }
                 plan_ctx = plan_agent.run(trace_summary=path_payload["trace_summary"], metadata=meta) if plan_agent else {}
                 fallback_task = _fallback_task_from_trace(
@@ -1010,32 +1497,8 @@ class TaskSynthesisRunner:
                             delta["estimated_cost"],
                         )
                         usage_state["plan_agent"] = current
-                plan_id = f"traj-{traj_idx}"
-                plan_row = {
-                    "plan_id": plan_id,
-                    "mode": "composite",
-                    "task": plan_ctx.get("task"),
-                    "role": plan_ctx.get("role"),
-                    "persona": plan_ctx.get("persona") or plan_ctx.get("role"),
-                    "global_plan": plan_ctx.get("global_plan") or "",
-                    "is_success": plan_ctx.get("is_success"),
-                    "node_ids": path_payload["node_ids"],
-                    "provenance": plan_ctx.get("provenance") or {},
-                }
-                plan_rows.append(plan_row)
-                trajectory = TaskTrajectory(
-                    record_id=plan_id,
-                    mode="composite",
-                    domain=domain,
-                    role=plan_ctx.get("role") or "",
-                    task=plan_ctx.get("task") or "",
-                    global_plan=plan_ctx.get("global_plan") or "",
-                    trace_summary=path_payload.get("trace_summary", ""),
-                    final_hint=path_payload.get("final_hint", ""),
-                    node_ids=path_payload["node_ids"],
-                    provenance=plan_ctx.get("provenance") or {},
-                )
-                history: List[Dict[str, Any]] = []
+                plan_pool = _extract_plan_pool(plan_ctx)
+                step_payloads: List[Dict[str, Any]] = []
                 for step_idx in range(1, len(path_payload["nodes"])):
                     parent = path_payload["nodes"][step_idx - 1]
                     child = path_payload["nodes"][step_idx]
@@ -1091,82 +1554,148 @@ class TaskSynthesisRunner:
                             step_idx - 1,
                         )
                     action = repaired_action
-                    actor = thought_agent.run(plan_ctx, obs, action, history=history) if thought_agent else {}
-                    if thought_agent:
-                        current = _usage_snapshot(thought_agent)
-                        delta = _usage_delta(usage_state["thought_agent"], current)
-                        if delta["call_count"]:
-                            logger.info(
-                                "LLM usage delta (thought_agent, traj=%s step=%s): prompt=%s completion=%s calls=%s est_cost=$%.4f",
-                                traj_idx,
-                                step_idx - 1,
-                                delta["prompt_tokens"],
-                                delta["completion_tokens"],
-                                delta["call_count"],
-                                delta["estimated_cost"],
-                            )
-                            usage_state["thought_agent"] = current
                     action_str = _action_to_string(action)
                     step_fallback = _derive_objective(action, parent, child)
-                    current_step = _pick_plan_text(
-                        _pick_text(actor.get("current_plan"), actor.get("current_plan_step")),
-                        step_fallback,
+                    step_payloads.append(
+                        {
+                            "step_index": step_idx - 1,
+                            "parent": parent,
+                            "child": child,
+                            "action": action,
+                            "action_str": action_str,
+                            "observation": obs,
+                            "step_fallback": step_fallback,
+                        }
                     )
-                    reasoning_text = _pick_text(actor.get("reasoning"), actor.get("thought"))
-                    row = {
+                for variant_idx, variant in enumerate(plan_pool):
+                    variant_ctx = dict(plan_ctx)
+                    if isinstance(variant, dict):
+                        variant_ctx.update(variant)
+                    variant_ctx["task"] = _pick_plan_text(variant_ctx.get("task"), fallback_task)
+                    variant_ctx["role"] = _pick_role(
+                        role_cfg,
+                        _pick_text(variant_ctx.get("role"), variant_ctx.get("persona")),
+                    )
+                    variant_ctx["global_plan"] = _pick_plan_text(variant_ctx.get("global_plan"), variant_ctx["task"])
+                    variant_ctx["global_plan"] = _ensure_plan_intent(
+                        variant_ctx.get("global_plan") or "",
+                        variant_ctx.get("role"),
+                        variant_ctx.get("task"),
+                    )
+                    variant_ctx["persona"] = variant_ctx.get("persona") or variant_ctx.get("role")
+                    variant_suffix = f"-v{variant_idx}" if len(plan_pool) > 1 else ""
+                    plan_id = f"traj-{traj_idx}{variant_suffix}"
+                    plan_row = {
                         "plan_id": plan_id,
-                        "step_index": step_idx - 1,
-                        "current_plan_step": current_step,
-                        "current_plan": current_step,
-                        "observation_summary": actor.get("observation_summary", ""),
-                        "thought": reasoning_text,
-                        "reasoning": reasoning_text,
-                        "low_level_instruction": actor.get("low_level_instruction", ""),
-                        "action": action,
-                        "action_str": action_str,
-                        "previous_action": _action_to_string(history[-1].get("action") or {}) if history else "",
-                        "observation": obs,
-                        "url": parent.url,
-                        "node_ids": {"parent": parent.node_id, "child": child.node_id},
+                        "mode": "composite",
+                        "task": variant_ctx.get("task"),
+                        "role": variant_ctx.get("role"),
+                        "persona": variant_ctx.get("persona"),
+                        "global_plan": variant_ctx.get("global_plan") or "",
+                        "is_success": variant_ctx.get("is_success"),
+                        "node_ids": path_payload["node_ids"],
+                        "provenance": variant_ctx.get("provenance") or plan_ctx.get("provenance") or {},
                     }
-                    step_rows.append(row)
-                    trace_rows.append({"plan": plan_row, "frame": row})
-                    history.append({"obs": obs, "action": action, "action_str": action_str, "thought": reasoning_text})
-                    trajectory.add_step(
-                        TaskStep(
-                            step_index=row["step_index"],
-                            current_plan=current_step,
-                            reasoning=reasoning_text,
-                            observation_summary=row.get("observation_summary", ""),
-                            low_level_instruction=row.get("low_level_instruction", ""),
-                            action=action,
-                            action_str=action_str,
-                            previous_action=row.get("previous_action", ""),
-                            observation=obs,
-                            url=parent.url,
-                            node_ids={"parent": parent.node_id, "child": child.node_id},
-                        )
+                    plan_rows.append(plan_row)
+                    trajectory = TaskTrajectory(
+                        record_id=plan_id,
+                        mode="composite",
+                        domain=domain,
+                        role=variant_ctx.get("role") or "",
+                        task=variant_ctx.get("task") or "",
+                        global_plan=variant_ctx.get("global_plan") or "",
+                        trace_summary=path_payload.get("trace_summary", ""),
+                        final_hint=path_payload.get("final_hint", ""),
+                        node_ids=path_payload["node_ids"],
+                        provenance=variant_ctx.get("provenance") or plan_ctx.get("provenance") or {},
                     )
-                    if sft_templates:
-                        for template_name, user_tpl in (sft_templates.get("user_templates") or {}).items():
-                            sample = _render_sharegpt_sample(
-                                sft_templates,
-                                template_name,
-                                plan_ctx.get("role") or "",
-                                plan_ctx.get("task") or "",
-                                parent.url,
-                                obs,
-                                row.get("previous_action") or "",
-                                plan_ctx.get("global_plan") or "",
-                                current_step,
-                                reasoning_text,
-                                action_str,
+                    history = []
+                    for payload in step_payloads:
+                        parent = payload["parent"]
+                        child = payload["child"]
+                        obs = payload["observation"]
+                        action = payload["action"]
+                        actor = thought_agent.run(variant_ctx, obs, action, history=history) if thought_agent else {}
+                        if thought_agent:
+                            current = _usage_snapshot(thought_agent)
+                            delta = _usage_delta(usage_state["thought_agent"], current)
+                            if delta["call_count"]:
+                                logger.info(
+                                    "LLM usage delta (thought_agent, traj=%s step=%s): prompt=%s completion=%s calls=%s est_cost=$%.4f",
+                                    traj_idx,
+                                    payload["step_index"],
+                                    delta["prompt_tokens"],
+                                    delta["completion_tokens"],
+                                    delta["call_count"],
+                                    delta["estimated_cost"],
+                                )
+                                usage_state["thought_agent"] = current
+                        current_step = _pick_plan_text(
+                            _pick_text(actor.get("current_plan"), actor.get("current_plan_step")),
+                            payload["step_fallback"],
+                        )
+                        reasoning_text = _pick_text(actor.get("reasoning"), actor.get("thought"))
+                        row = {
+                            "plan_id": plan_id,
+                            "step_index": payload["step_index"],
+                            "current_plan_step": current_step,
+                            "current_plan": current_step,
+                            "observation_summary": actor.get("observation_summary", ""),
+                            "thought": reasoning_text,
+                            "reasoning": reasoning_text,
+                            "low_level_instruction": actor.get("low_level_instruction", ""),
+                            "action": action,
+                            "action_str": payload["action_str"],
+                            "previous_action": _history_from_action(history[-1].get("action") or {}) if history else "",
+                            "observation": obs,
+                            "url": parent.url,
+                            "node_ids": {"parent": parent.node_id, "child": child.node_id},
+                        }
+                        step_rows.append(row)
+                        trace_rows.append({"plan": plan_row, "frame": row})
+                        history.append(
+                            {
+                                "obs": obs,
+                                "action": action,
+                                "action_str": payload["action_str"],
+                                "thought": reasoning_text,
+                            }
+                        )
+                        trajectory.add_step(
+                            TaskStep(
+                                step_index=row["step_index"],
+                                current_plan=current_step,
+                                reasoning=reasoning_text,
+                                observation_summary=row.get("observation_summary", ""),
+                                low_level_instruction=row.get("low_level_instruction", ""),
+                                action=action,
+                                action_str=payload["action_str"],
+                                previous_action=row.get("previous_action", ""),
+                                observation=obs,
+                                url=parent.url,
+                                node_ids={"parent": parent.node_id, "child": child.node_id},
                             )
-                            if sample:
-                                sharegpt_outputs.setdefault(template_name, []).append(sample)
-                    if history_len > 0 and len(history) > history_len:
-                        history = history[-history_len:]
-                record_rows.append(trajectory)
+                        )
+                        if sft_templates:
+                            for template_name, user_tpl in (sft_templates.get("user_templates") or {}).items():
+                                sample = _render_sharegpt_sample(
+                                    sft_templates,
+                                    template_name,
+                                    variant_ctx.get("role") or "",
+                                    variant_ctx.get("task") or "",
+                                    parent.url,
+                                    obs,
+                                    row.get("previous_action") or "",
+                                    variant_ctx.get("global_plan") or "",
+                                    current_step,
+                                    reasoning_text,
+                                    payload["action_str"],
+                                )
+                                if sample:
+                                    sharegpt_outputs.setdefault(template_name, []).append(sample)
+                        if history_len > 0 and len(history) > history_len:
+                            history = history[-history_len:]
+                    record_rows.append(trajectory)
 
         _write_jsonl(stage_dir / "plans.jsonl", plan_rows)
         _write_jsonl(stage_dir / "steps.jsonl", step_rows)

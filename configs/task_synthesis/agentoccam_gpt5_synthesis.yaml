@@ -1,0 +1,80 @@
+run:
+  output_root: outputs/agentoccam_gpt5_synthesis
+  run_id: null
+  seed_graph: null
+  seed_node_dir: null
+  base_url: ""
+  stages:
+    - name: task_composite
+      kind: task_synthesis
+      plan_agent: "webtraverse.agents.synthesis.planning.CompositePlanSynthesizer"
+      thought_agent: "webtraverse.agents.synthesis.planning.CompositeThoughtSynthesizer"
+      agent_config:
+        domain: "default"
+        plan_pool_size: 3
+        depth_range: [3, 8]
+        history_len: 2
+        axtree_limit: 16000
+        role_config: "configs/vibe_config.json"
+        model: "gpt-4o-mini"
+      sampler:
+        mode: composite
+        traj_limit: 10
+        trace_summary_max_steps: 12
+      prompts:
+        prompts_dir: src/webtraverse/prompts/templates
+
+    - name: task_atomic_scroll
+      kind: task_synthesis
+      atomic_agent: "webtraverse.agents.synthesis.atomic.AtomicSynthesizer"
+      agent_config:
+        domain: "default"
+        history_len: 0
+        axtree_limit: 16000
+        role_config: "configs/vibe_config.json"
+        model: "gpt-4o-mini"
+      sampler:
+        mode: atomic_scroll
+        scroll_limit: 10
+        scroll_min_lines: 160
+        scroll_head_lines: 40
+        scroll_tail_lines: 40
+        scroll_direction: down
+      prompts:
+        prompts_dir: src/webtraverse/prompts/templates
+
+    - name: task_atomic_stop
+      kind: task_synthesis
+      atomic_agent: "webtraverse.agents.synthesis.atomic.AtomicSynthesizer"
+      agent_config:
+        domain: "default"
+        history_len: 0
+        axtree_limit: 16000
+        role_config: "configs/vibe_config.json"
+        model: "gpt-4o-mini"
+      sampler:
+        mode: atomic_stop
+        qa_limit: 10
+        qa_per_node: 1
+      prompts:
+        prompts_dir: src/webtraverse/prompts/templates
+
+    - name: task_atomic_type
+      kind: task_synthesis
+      atomic_agent: "webtraverse.agents.synthesis.atomic.AtomicSynthesizer"
+      agent_config:
+        domain: "default"
+        history_len: 0
+        axtree_limit: 16000
+        role_config: "configs/vibe_config.json"
+        model: "gpt-4o-mini"
+      sampler:
+        mode: atomic_type
+        type_limit: 10
+        type_per_node: 1
+        type_value_mode: llm
+        type_value_model: gpt-4o-mini
+        type_value_context_lines: 20
+        type_press_enter_after: "0"
+      prompts:
+        prompts_dir: src/webtraverse/prompts/templates

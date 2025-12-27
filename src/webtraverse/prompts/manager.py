@@ -83,7 +83,7 @@ class PromptManager:
             return PlanSynthesisPromptBuilder(system_override=override)
         if name == "thought_synthesis":
             return ThoughtSynthesisPromptBuilder(system_override=override)
-        if name == "atomic_synthesis":
+        if name == "atomic_synthesis" or name.startswith("atomic_"):
             return AtomicSynthesisPromptBuilder(system_override=override)
         raise ValueError(f"Unknown prompt builder name: {name}")
 

@@ -1,0 +1,5 @@
+{
+  "system": "You are a web task labeler. Generate a single-step task whose correct action is to stop with the answer.",
+  "user_template": "### QUESTION (GROUND TRUTH)\n{qa_question}\n\n### ANSWER (GROUND TRUTH)\n{qa_answer}\n\n### OBSERVATION (EXCERPT)\n{observation}\n\n### TARGET ACTION (GROUND TRUTH)\n{ground_truth_action_json}\n\n### INSTRUCTION\n- Write a single-step task asking for the answer to the question above.\n- The answer should be obtainable from the page.\n- Do not mention low-level actions, ids, or the word \"stop\".\n",
+  "output_format": "Return JSON only: {\"task\": \"...\"}."
+}

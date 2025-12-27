@@ -378,7 +378,8 @@ class PlanSynthesisPromptBuilder(BasePromptBuilder):
         trace_summary: str, 
         final_hint: str, 
         vibe: Optional[Dict[str, Any]] = None, 
-        domain: str = ""
+        domain: str = "",
+        plan_pool_size: int = 1,
     ) -> List[Dict[str, Any]]:
         vibe = vibe or {}
         if isinstance(self.system_override, dict):
@@ -410,6 +411,7 @@ class PlanSynthesisPromptBuilder(BasePromptBuilder):
                 final_hint=final_hint or "",
                 system_vibe=vibe.get("system_role") or vibe.get("system_vibe") or "",
                 few_shot_block=few_shot_block,
+                plan_pool_size=plan_pool_size,
             )
             sys = {"role": "system", "content": [{"type": "text", "text": system_text}]}
             user = {"role": "user", "content": [{"type": "text", "text": user_text}]}
@@ -525,7 +527,7 @@ class ThoughtSynthesisPromptBuilder(BasePromptBuilder):
                 task=plan_context.get("task") or "",
                 global_plan=global_plan_lines,
                 history_block=history_block,
-                obs_axtree_excerpt=(obs or "")[:6000],
+                obs_axtree_excerpt=(obs or "")[:16000],
                 url=url or "",
                 target_action_json=json.dumps(action or {}, ensure_ascii=False),
             )
@@ -556,7 +558,7 @@ class ThoughtSynthesisPromptBuilder(BasePromptBuilder):
             hist_str = "\n".join([f"- {h.get('action_str', 'action')}" for h in history[-3:]])
             user_blocks.append(self._text_block("Recent History", hist_str))
         
-        obs_content = f"URL: {url}\n\n{obs[:6000]}" # Truncate to avoid context overflow
+        obs_content = f"URL: {url}\n\n{obs[:16000]}" # Truncate to avoid context overflow
         user_blocks.append(self._text_block("Current Observation (Accessibility Tree)", obs_content))
 
         # Target: The Ground Truth
@@ -608,17 +610,44 @@ class AtomicSynthesisPromptBuilder(BasePromptBuilder):
         metadata = metadata or {}
         if isinstance(self.system_override, dict):
             tmpl = self.system_override
+            obs_text = obs or ""
+            obs_lines = obs_text.splitlines()
+            head_lines = int(metadata.get("obs_head_lines") or 60)
+            tail_lines = int(metadata.get("obs_tail_lines") or 60)
+            head_lines = max(0, head_lines)
+            tail_lines = max(0, tail_lines)
+            observation_top = "\n".join(obs_lines[:head_lines]) if head_lines else ""
+            if tail_lines:
+                if len(obs_lines) <= head_lines + tail_lines:
+                    observation_bottom = "\n".join(obs_lines[head_lines:])
+                else:
+                    observation_bottom = "\n".join(obs_lines[-tail_lines:])
+            else:
+                observation_bottom = ""
             history_block = "\n".join(
                 f"- {h.get('action_str') or h.get('action') or ''}" for h in (history or [])[-2:]
             )
+            template_kwargs = {
+                "objective": metadata.get("objective") or "",
+                "observation": obs_text[:16000],
+                "url": metadata.get("url") or "",
+                "previous_action": metadata.get("previous_action") or "",
+                "ground_truth_action_json": json.dumps(action or {}, ensure_ascii=False),
+                "history_block": history_block,
+            }
+            template_kwargs.update(metadata)
+            template_kwargs.setdefault("observation_top", observation_top)
+            template_kwargs.setdefault("observation_bottom", observation_bottom)
+            template_kwargs.setdefault("qa_question", metadata.get("qa_question") or "")
+            template_kwargs.setdefault("qa_answer", metadata.get("qa_answer") or "")
+            template_kwargs.setdefault("field_id", metadata.get("field_id") or "")
+            template_kwargs.setdefault("field_role", metadata.get("field_role") or "")
+            template_kwargs.setdefault("field_label", metadata.get("field_label") or "")
+            template_kwargs.setdefault("field_value", metadata.get("field_value") or "")
+            template_kwargs.setdefault("action_semantic", metadata.get("action_semantic") or "")
             system_text, user_text = _render_from_template(
                 tmpl,
-                objective=metadata.get("objective") or "",
-                observation=(obs or "")[:6000],
-                url=metadata.get("url") or "",
-                previous_action=metadata.get("previous_action") or "",
-                ground_truth_action_json=json.dumps(action or {}, ensure_ascii=False),
-                history_block=history_block,
+                **template_kwargs,
             )
             sys = {"role": "system", "content": [{"type": "text", "text": system_text}]}
             user = {"role": "user", "content": [{"type": "text", "text": user_text}]}
@@ -627,7 +656,7 @@ class AtomicSynthesisPromptBuilder(BasePromptBuilder):
         sys = {"role": "system", "content": [{"type": "text", "text": self.system_message()}]}
         user_blocks = [
             self._text_block("# Objective (optional)", metadata.get("objective") or "(none)"),
-            self._text_block("# Observation (excerpt)", (obs or "")[:4000]),
+            self._text_block("# Observation (excerpt)", (obs or "")[:16000]),
             self._text_block("# Ground truth action", json.dumps(action or {}, ensure_ascii=False)),
         ]
         if history:

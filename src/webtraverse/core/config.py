@@ -223,6 +223,9 @@ class AnnotateConfig:
     prompt_site: Optional[str] = None
     model: Optional[str] = None
     fallback_model: Optional[str] = None
+    qa_enabled: bool = False
+    page_tasks_enabled: bool = True
+    action_semantic_enabled: bool = True
 
     def build(self):
         if not self.enabled:
@@ -240,7 +243,13 @@ class AnnotateConfig:
             client.model = self.model or self.fallback_model or "gpt-4o-mini"
         except Exception:
             client = None
-        return AnnotationPipeline(pm, llm_client=client)
+        return AnnotationPipeline(
+            pm,
+            llm_client=client,
+            qa_enabled=self.qa_enabled,
+            page_tasks_enabled=self.page_tasks_enabled,
+            action_semantic_enabled=self.action_semantic_enabled,
+        )
 
     @classmethod
     def from_args(cls, args) -> "AnnotateConfig":

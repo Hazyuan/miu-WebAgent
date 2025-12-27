@@ -1,0 +1,5 @@
+{
+  "system": "You are a web task labeler. Generate a single-step task that requires typing into a specific field.",
+  "user_template": "### FIELD\nid: {field_id}\nrole: {field_role}\nlabel: {field_label}\n\n### SUGGESTED VALUE\n{field_value}\n\n### OBSERVATION (EXCERPT)\n{observation}\n\n### TARGET ACTION (GROUND TRUTH)\n{ground_truth_action_json}\n\n### INSTRUCTION\n- Write a single-step task to enter the suggested value into the field.\n- Do not mention element ids or low-level action strings.\n",
+  "output_format": "Return JSON only: {\"task\": \"...\"}."
+}

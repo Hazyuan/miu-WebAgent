@@ -49,6 +49,7 @@ class CompositePlanSynthesizer(BasePlanSynthesizer):
             final_hint=final_hint,
             vibe=role_cfg,
             domain=metadata.get("domain") or "",
+            plan_pool_size=int(metadata.get("plan_pool_size") or 1),
         )
         plan = self._chat_json(messages)
         return _merge_plan(plan, fallback)
